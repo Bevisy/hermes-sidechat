@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Side Chat">
+  <rect width="128" height="128" rx="21" fill="#1314ee"/>
+  <path fill="#fff" d="M19 76 28 44Q33 25 55 25H110L92 35H54L99 38 85 45H49L88 48 74 55H46Z"/>
+  <path fill="#96eeff" d="M19 76 46 55H74L63 61H45Z"/>
+  <path fill="#ffcf80" d="M109 52 82 73H54L65 67H83Z"/>
+  <path fill="#fff" d="M109 52 100 84Q95 103 73 103H18L36 93H74L29 90 43 83H79L40 80 54 73H82Z"/>
+</svg>

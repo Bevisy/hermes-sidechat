@@ -1,0 +1,575 @@
+import { createHash } from 'node:crypto'
+import os from 'node:os'
+import { EventEmitter } from 'node:events'
+import { record, checkSteer } from './timeline.mjs'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { cases, activeCase, refreshCase, procedure, liveProvider, assess, questions, decision } from './real.mjs'
+const mode = process.argv[2] ?? '--steer'
+assert.ok(
+  [
+    '--active', '--active-control',
+    '--refresh',
+    '--panel',
+    '--steer',
+    '--idle',
+    '--stop',
+    '--held',
+    '--lifecycle',
+    '--lost',
+    '--real',
+    '--control'
+  ].includes(mode)
+)
+const refresh = mode === '--refresh'
+const active = mode.startsWith('--active')
+const control = mode === '--active-control' || refresh || mode === '--control'
+const real = active || mode === '--real' || control
+const scenario = active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
+if (real && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
+const inline = Boolean(process.env.SIDECHAT_INLINE_PROCEDURE)
+const lost = mode === '--lost'
+const steering = mode === '--steer' || lost
+const stopping = mode === '--stop' || mode === '--held'
+const conclusion = 'U2-test 先完成预热，再采集延迟样本。'
+const plugin = fs.readFileSync(new URL('../desktop/plugin.js', import.meta.url), 'utf8')
+const desktop = path.resolve(process.env.HERMES_ROOT, 'apps/desktop')
+const core = desktop + '/e2e/core/'
+import { registerHooks } from 'node:module'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+const parentURL = pathToFileURL(process.env.HERMES_ROOT + '/node_modules/.pnpm/package.json').href
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(
+      specifier,
+      ['@playwright/test', 'zod'].includes(specifier) ? { ...context, parentURL } : context
+    )
+  }
+})
+const h = await import(core + 'harness.ts')
+const { gate, startScriptedProvider } = await import(core + 'provider.ts')
+const hold = gate()
+const release = gate()
+if (active) Object.assign(scenario, { progress: gate(), finish: gate() })
+const provider = real ? await liveProvider(hold, scenario, release) : await startScriptedProvider()
+const sandbox = h.createCoreSandbox('side-chat')
+const output = path.join(
+  import.meta.dirname,
+  'out',
+  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !refresh && !active ? '-' + process.argv[3] : '')
+)
+fs.mkdirSync(output, { recursive: true })
+const install = (id, code) => {
+  const dir = path.join(sandbox.hermesHome, 'desktop-plugins', id)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'plugin.js'), code)
+}
+async function until(check, what) {
+  for (let i = 0; i < (real ? 1500 : 100); i++) {
+    provider.check?.()
+    if (await check()) return
+    await delay(100)
+  }
+  throw Error('Timeout waiting for ' + what)
+}
+const env = h.coreAppEnv(sandbox, {
+  HERMES_DISABLE_LAZY_INSTALLS: '1',
+  PYTHONDONTWRITEBYTECODE: '1',
+  UV_OFFLINE: '1',
+  HERMES_WEBAPP_DIST: desktop + '/dist-webapp',
+  HERMES_GATEWAY_LOCK_DIR: sandbox.root + '/locks'
+})
+function cli(...args) {
+  return spawnSync(process.env.HERMES_E2E_PYTHON, ['-m', 'hermes_cli.main', ...args], {
+    env,
+    cwd: h.REPO_ROOT,
+    encoding: 'utf8',
+    timeout: 120000
+  })
+}
+async function checkAlignment(page, compact = false) {
+  const metrics = await page.evaluate(() =>
+    ['[data-portal-composer] [data-slot="composer-surface"]', '[data-room-composer-surface]'].map(selector => {
+      const card = document.querySelector(selector)
+      const { top, bottom } = card.getBoundingClientRect()
+      return { top, bottom, radius: getComputedStyle(card).borderRadius }
+    }))
+  console.log('composer bounds', page.viewportSize(), metrics)
+  assert.equal(metrics[0].bottom, metrics[1].bottom)
+  assert.equal(metrics[0].radius, metrics[1].radius)
+  // At narrow widths Hermes moves the model and tool controls to a second row.
+  if (!compact) assert.equal(metrics[0].top, metrics[1].top)
+  return metrics
+}
+
+let browser, page, trace
+try {
+  h.writeProviderHome(
+    sandbox.hermesHome,
+    provider.url,
+    `${real && !inline ? 'agent:\n  system_prompt: ' + JSON.stringify(procedure(scenario)) + '\n' : ''}model_catalog:
+  enabled: false
+display:
+  language: ${active ? 'en' : 'zh'}
+webapp:
+  enabled: true
+  port: ${await h.freePort()}`
+  )
+  const { seedUiPreferences } = await import(desktop + '/e2e/ui-preferences-seed.ts')
+  seedUiPreferences(sandbox.hermesHome, {
+    'hermes.desktop.guidance.v1': JSON.stringify({
+      firstTimeSplash: 'seen',
+      renameSplash: 'not_applicable',
+      usageStatsOffer: 'cleared'
+    })
+  })
+  install('side-chat', plugin)
+  if (!real) {
+    const intent = mode === '--idle' ? 'start' : 'steer'
+    const reply = (text, action = 'discuss') => [{ text: [JSON.stringify({ action, text })] }]
+    provider.scriptPrompt('draft', '"review":true', reply(conclusion, intent))
+    provider.scriptPrompt('apply', '请按决定', reply('准备更新预热规则。', intent))
+    provider.scriptPrompt('follow', '主要风险', reply('预热不足会让首轮数据偏高。建议先预热，再单独采样。'))
+    provider.scriptPrompt('side', '基线代号', reply('基线是 **OAK**。备选方案是将预热与测量分开。'))
+    provider.scriptPrompt('U1-test', '本轮基线为 OAK', [
+      {
+        text: ['正在采集基线… ', steering ? '检查环境。' : 'A-DONE'],
+        holdAfterFirstChunk: hold,
+        toolCalls: steering ? [{ name: 'terminal', args: { command: 'sleep 3 && echo sidechat-check' } }] : []
+      }
+    ])
+    provider.script('U2-test', [{ text: ['B-DONE · 预热完成，开始采样。'] }])
+  } else {
+    const file = sandbox.hermesHome + '/config.yaml'
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, 'utf8').replaceAll('mock-model', provider.model).replace('name: Mock', 'name: Live Eval')
+    )
+  }
+  const result = cli('webapp', '--no-open', '--skip-build')
+  const url = result.stdout?.match(/http:\/\/127\.0\.0\.1:\d+\/webapp\/launch#\S+/)?.[0]
+  if (!url) throw Error('webapp startup failed: ' + result.stderr?.slice(-360))
+  browser = await h.launchCoreChromium({ headless: true })
+  const viewport = { width: 1440, height: 900 }
+  page = await browser.newPage({
+    viewport,
+    locale: active ? 'en-US' : 'zh-CN',
+    recordVideo: mode !== '--steer' ? undefined : { dir: output, size: viewport }
+  })
+  page.setDefaultTimeout(20000)
+  page.on('pageerror', e => console.log('pageerror', e.message))
+  const monitor = lost ? new EventEmitter() : page
+  trace = record(monitor)
+  let dropped = false
+  if (lost)
+    await page.routeWebSocket(/\/api\/ws/, client => {
+      const server = client.connectToServer()
+      // Routed sockets bypass Playwright's page events. Observe the server side of the dropped receipt.
+      const wire = Object.assign(new EventEmitter(), { url: () => client.url() })
+      monitor.emit('websocket', wire)
+      let id
+      client.onMessage(data => {
+        const msg = JSON.parse(data)
+        if (msg.method === 'session.steer') id = msg.id
+        wire.emit('framesent', { payload: data })
+        server.send(data)
+      })
+      server.onMessage(data => {
+        wire.emit('framereceived', { payload: data })
+        const msg = JSON.parse(data)
+        if (id !== undefined && msg.id === id && msg.result?.status === 'queued') {
+          dropped = true
+          return
+        }
+        client.send(data)
+      })
+    })
+  await page.goto(url)
+  await h.composer(page).waitFor({ timeout: 35000 })
+  console.log('ready')
+  const base = () => ({
+    scenario: mode,
+    date: new Date().toISOString(),
+    os: os.platform() + ' ' + os.release() + ' ' + os.arch(),
+    source: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: h.REPO_ROOT, encoding: 'utf8' }).stdout.trim(),
+    plugin: createHash('sha256').update(plugin).digest('hex'),
+    shell: 'Portal / headless webapp',
+    events: trace.events
+  })
+  if (real) {
+    await h.send(page, scenario.main + (inline ? ' ' + procedure(scenario) : ''))
+    await until(() => provider.requests.some(r => r.command === 'sleep 4'), 'model requesting first tool')
+    await h.composer(page).fill('DRAFT')
+    const panel = page.locator('section[aria-label="Side Chat"]')
+    const reads = []
+    let draft = ''
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
+    const input = panel.locator('textarea')
+    for (const [i, q] of (active ? scenario.questions : questions(scenario, control)).entries()) {
+      await input.fill(q)
+      assert.equal(await input.inputValue(), q)
+      assert.equal(await h.composer(page).textContent(), 'DRAFT')
+      const begin = trace.state.reads.length
+      await input.press('Enter')
+      await until(async () => {
+        if (await panel.getByText(/未收到回复|No reply/).count()) throw Error('oneshot failed')
+        const review = provider.requests.find(r => r.kind === 'draft')
+        if (review) {
+          assert.ok(!control && i === (active ? 3 : 1), 'unexpected handoff attempt')
+          if (!review.content) return false
+          const result = decision(review)
+          assert.equal(result.action, 'steer')
+          draft = result.text.trim()
+          assert.ok(!draft.includes('J7K'))
+          return true
+        }
+        if ((await panel.locator('article').count()) !== 2 * i + 2) return false
+        if (!active) assert.equal(i, 0, 'agent did not recognize a decision')
+        return true
+      }, 'side discussion or decision')
+      if (active) {
+        const packet = JSON.parse(provider.requests.filter(r => r.kind === 'side')[i].messages.at(-1).content)
+        console.log('snapshot', i, packet.main.at(-1).text.slice(-100))
+        assert.equal(packet.taskState, 'running')
+        if (i >= 1) assert.match(JSON.stringify(packet.main), i === 1 ? /36/ : /52/, 'missing live progress')
+        if (i < 2) {
+          const step = i === 0 ? hold : scenario.progress
+          step.open()
+          await until(() => trace.state.progress.includes(i === 0 ? '36' : '52'), 'visible main progress')
+        }
+      }
+      if (active || refresh) reads.push(trace.state.reads.slice(begin))
+    }
+    assert.ok(!trace.events.some(e => e.event === 'session.steer'))
+    await page.screenshot({ path: output + '/panel.png' })
+    hold.open()
+    scenario.finish?.open()
+    await until(() => trace.events.some(e => e.event === 'tool.start'), 'first tool')
+    release.open()
+    if (!control)
+      await panel
+        .locator('summary')
+        .filter({ hasText: /已接收引导|Steer accepted/ })
+        .waitFor()
+    await until(() => trace.events.some(e => e.event === 'message.complete'), 'live completion')
+    if (refresh) {
+      await until(() => trace.state.idle, 'new main result')
+      await panel
+        .locator('header')
+        .getByText(/^(Idle|空闲)$/)
+        .waitFor()
+      const final = provider.requests
+        .filter(r => r.kind === 'main')
+        .at(-1)
+        .content.trim()
+      await page.getByText(final, { exact: true }).first().waitFor()
+      await input.fill(refreshCase.questions[1])
+      const begin = trace.state.reads.length
+      await input.press('Enter')
+      await until(
+        () =>
+          panel
+            .locator('article')
+            .count()
+            .then(n => n === 4),
+        'answer after main update'
+      )
+      reads.push(trace.state.reads.slice(begin))
+      for (const calls of reads)
+        assert.deepEqual(
+          calls.map(r => r.event),
+          ['session.history', 'llm.oneshot']
+        )
+      assert.ok((await panel.locator('article').last().textContent()).includes(final))
+    }
+    assert.deepEqual(trace.faults, [])
+    if (!control) checkSteer(trace, 2)
+    else
+      assert.deepEqual(
+        trace.events.filter(e => e.event !== 'prompt.submit.ack').map(e => e.event),
+        [
+          'prompt.submit',
+          'message.start',
+          'tool.start',
+          'tool.complete',
+          'tool.start',
+          'tool.complete',
+          'message.complete'
+        ]
+      )
+    assert.equal(trace.events.at(-1).outcome, 'completed')
+    assert.equal(await h.composer(page).textContent(), 'DRAFT')
+    const result = assess(scenario, provider.requests, draft, control)
+    const report = {
+      ...base(),
+      ...(active || refresh ? { reads } : { case: process.argv[3] }),
+      route: provider.model,
+      procedure: inline ? 'inline' : 'system',
+      draftPreserved: true,
+      ...result
+    }
+    if (active) {
+      const toast = page.getByRole('button', {name: 'Dismiss notification'}).first()
+      if (await toast.isVisible()) {
+        await toast.click()
+        await toast.waitFor({ state: 'hidden' })
+      }
+      await panel.locator('header').getByText('Idle', {exact: true}).waitFor()
+      report.composers = await checkAlignment(page)
+    }
+    await page.screenshot({ path: output + '/result.png' })
+    fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
+    console.log('evidence', path.basename(output), result.quality)
+    if (!result.passed) process.exitCode = 1
+  } else {
+    await h.send(page, '本轮基线为 OAK，请等待采样结束。')
+    await until(() => provider.completions.some(r => r.marker === 'U1-test' && r.sentText), 'A')
+    // A nonempty composer changes Portal's Stop into Stop and send.
+    const original = stopping ? '' : 'DRAFT'
+    await h.composer(page).fill(original)
+    const command = 'Open Side Chat'
+    assert.equal(await page.locator('html').getAttribute('data-shell'), 'portal')
+    const search = page.locator('[data-slot="command-input"]:visible').first()
+    const open = async (label = command) => {
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+      if (label !== command) await search.fill(label)
+      const item = page.getByText(label, { exact: true }).first()
+      await item.waitFor({ timeout: 8000 })
+      await item.dispatchEvent('click')
+      await item.waitFor({ state: 'hidden' })
+    }
+    await open()
+    const panel = page.locator('section[aria-label="Side Chat"]')
+    const input = panel.locator('textarea').last()
+    await input.fill('快速输入')
+    assert.equal(await input.inputValue(), '快速输入')
+    assert.equal(await h.composer(page).textContent(), original)
+    await until(() => input.evaluate(e => e === document.activeElement), 'focus')
+    await open()
+    await until(() => input.evaluate(e => e === document.activeElement), 'refocus')
+    assert.equal(await panel.count(), 1)
+    const layouts = []
+    if (mode === '--panel') {
+      layouts.push(await checkAlignment(page))
+      await page.setViewportSize({ width: 1280, height: 760 })
+      layouts.push(await checkAlignment(page, true))
+      await page.setViewportSize(viewport)
+    }
+    await input.fill('换行')
+    await input.press('Shift+Enter')
+    assert.equal(await input.inputValue(), '换行\n')
+    await input.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true })
+    assert.equal(await input.inputValue(), '换行\n')
+    for (const [question, answer] of [
+      ['基线代号是什么？给个备选方案。', '基线是'],
+      ['主要风险是什么？', '预热不足']
+    ]) {
+      await input.fill(question)
+      await input.press('Enter')
+      await panel.getByText(answer, { exact: false }).waitFor({ timeout: 10000 })
+    }
+    const side = provider.completions.filter(r => ['side', 'follow'].includes(r.marker))
+    assert.deepEqual(
+      side.map(r => r.marker),
+      ['side', 'follow']
+    )
+    assert.ok(side.every(r => !r.body.tools?.length && !r.toolCalls.length))
+    assert.match(side[0].body.messages.at(-1).content, /OAK/)
+    assert.match(side[1].body.messages.at(-1).content, /备选方案是将预热与测量分开/)
+    console.log('two tool-free requests with goal and history')
+    assert.equal(await panel.locator('textarea').count(), 1)
+    assert.equal(await panel.getByRole('button', { name: /Steer|发送到主聊|整理结论/ }).count(), 0)
+    assert.ok(
+      (await panel.locator('article').nth(1).textContent()).includes('OAK') &&
+        !(await panel.textContent()).includes('**OAK**')
+    )
+    const apply = async () => {
+      await input.fill(mode === '--idle' ? '请按决定让主聊开新一轮' : '请按决定让主任务继续')
+      await input.press('Enter')
+    }
+    if (!steering && mode !== '--idle') await input.fill('未发送的侧聊想法')
+    await page.screenshot({ path: output + '/panel.png' })
+    assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 1)
+    assert.ok(!trace.events.some(e => e.event === 'session.steer'))
+    if (mode === '--lifecycle') {
+      const dir = path.join(sandbox.hermesHome, 'desktop-plugins', 'side-chat')
+      fs.renameSync(dir, sandbox.root + '/removed')
+      await open('Reload desktop plugins')
+      await panel.waitFor({ state: 'detached' })
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+      await search.fill(command)
+      await delay(300)
+      assert.equal(await page.getByText(command, { exact: true }).count(), 0)
+      await page.keyboard.press('Escape')
+      fs.renameSync(sandbox.root + '/removed', dir)
+      await open('Reload desktop plugins')
+      await open()
+      await input.waitFor()
+      assert.equal(await panel.count(), 1)
+      assert.equal(await input.inputValue(), '未发送的侧聊想法')
+      assert.equal(await panel.locator('article').count(), 4)
+    }
+    if (stopping) {
+      if (mode === '--held') {
+        await h.send(page, 'HOLD-CHECK', 'Control+Enter')
+        await until(() => trace.events.filter(e => e.event === 'prompt.submit.ack').length === 2, 'queued input')
+      }
+      await page
+        .locator('[data-slot="composer-root"]')
+        .getByRole('button', { name: /^(Stop|停止)$/ })
+        .first()
+        .click()
+      await until(() => trace.events.some(e => e.event === 'session.interrupt'), 'user stop')
+      hold.open()
+      await until(() => trace.events.some(e => e.event === 'message.complete'), 'stopped')
+      assert.ok(!trace.events.some(e => e.event === 'session.steer'))
+      if (mode === '--held') {
+        await until(() => trace.state.held, 'held queue')
+        await apply()
+        await panel.getByText(/主队列已暂停|main queue is paused/).waitFor()
+        await input.fill('未发送的侧聊想法')
+        assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 2)
+        assert.equal(await panel.getByRole('button', { name: /开始主聊新一轮|Start a new turn/ }).count(), 0)
+        await page.screenshot({ path: output + '/held.png' })
+      }
+      assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, mode === '--held' ? 2 : 1)
+      assert.equal(trace.events.find(e => e.event === 'message.complete').outcome, 'cancelled')
+      assert.equal(await input.inputValue(), '未发送的侧聊想法')
+    } else {
+      hold.open()
+      if (steering) {
+        await until(() => trace.events.some(e => e.event === 'tool.start'), 'tool start')
+        await apply()
+        if (!lost) {
+          await panel
+            .locator('summary')
+            .filter({ hasText: /已接收引导|Steer accepted/ })
+            .waitFor()
+          assert.equal(await input.inputValue(), '')
+        }
+        await page
+          .getByText(/B-DONE/)
+          .first()
+          .waitFor({ timeout: 15000 })
+        await until(() => trace.events.some(e => e.outcome === 'completed'), 'steered completion')
+        if (lost) {
+          assert.ok(dropped)
+          checkSteer(trace)
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 })
+          await h.composer(page).waitFor({ timeout: 35000 })
+          await page
+            .getByText(/B-DONE/)
+            .first()
+            .waitFor()
+          await open()
+          await panel.getByText(/投递状态未知|Delivery uncertain/).waitFor()
+          assert.ok((await panel.textContent()).includes(conclusion))
+          await panel.getByRole('button', { name: /我已核对主会话|I checked/ }).click()
+          assert.ok((await panel.textContent()).includes(conclusion))
+          assert.equal(trace.events.filter(e => e.event === 'session.steer').length, 1)
+          assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 1)
+        } else checkSteer(trace)
+        await page.screenshot({ path: output + '/steered.png' })
+      } else {
+        await page
+          .getByText(/A-DONE/)
+          .first()
+          .waitFor()
+        if (mode === '--idle') {
+          await until(() => trace.state.idle && trace.events.some(e => e.outcome === 'completed'), 'idle queue')
+          await panel
+            .locator('header')
+            .getByText(/^(Idle|空闲)$/)
+            .waitFor()
+          await apply()
+          await page
+            .getByText(/B-DONE/)
+            .first()
+            .waitFor()
+          await until(() => trace.events.filter(e => e.outcome === 'completed').length === 2, 'idle completion')
+          assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 2)
+        }
+      }
+      if (mode === '--panel') {
+        assert.equal(await h.composer(page).textContent(), original)
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 })
+        await h.composer(page).waitFor({ timeout: 35000 })
+        await page
+          .getByText(/A-DONE/)
+          .first()
+          .waitFor({ timeout: 20000 })
+        await open()
+        await input.waitFor()
+        assert.equal(await input.inputValue(), '未发送的侧聊想法')
+        assert.equal(await panel.locator('article').count(), 4)
+        assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 1)
+        assert.ok(!trace.events.some(e => e.event === 'session.steer'))
+      }
+      if (steering || mode === '--idle') {
+        const review = provider.completions.filter(r => r.marker === 'draft')
+        assert.equal(review.length, 1)
+        assert.ok(!review[0].body.tools?.length)
+        const payload = review[0].body.messages.at(-1).content
+        for (const snippet of ['OAK', '主要风险', '预热不足', '请按决定']) assert.ok(payload.includes(snippet))
+        const request = provider.completions.find(r => r.marker === 'U2-test')
+        const content = request.body.messages.map(m => JSON.stringify(m.content)).join('\n')
+        assert.equal(content.split('[Side Chat] ' + conclusion).length, 2)
+        assert.doesNotMatch(content, /主要风险|基线代号|预热不足|Reply context|Synthesize the agreed next step/)
+        if (steering)
+          assert.ok(
+            request.body.messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes('sidechat-check'))
+          )
+      }
+      await until(() => trace.events.some(e => e.outcome === 'completed'), 'A complete')
+      assert.ok(!trace.events.some(e => e.event === 'session.interrupt'))
+    }
+    assert.deepEqual(trace.faults, [])
+    if (mode !== '--panel' && !lost) assert.equal(await h.composer(page).textContent(), original)
+    const main = provider.completions.filter(r => r.marker?.startsWith('U'))
+    if (!stopping) assert.ok(main.every(r => r.finished && !r.aborted))
+    assert.deepEqual(
+      main.map(r => r.marker),
+      steering || mode === '--idle' ? ['U1-test', 'U2-test'] : ['U1-test']
+    )
+    const report = {
+      ...base(),
+      model: 'scripted mock-model',
+      ...(layouts.length ? { layouts } : {}),
+      draftPreserved: original && !lost ? true : null,
+      ...(lost ? { dropped, lockRestored: true } : {}),
+      modelRequests: main.map(r => r.marker),
+      sideRequests: provider.completions
+        .filter(r => ['side', 'follow', 'apply', 'draft'].includes(r.marker))
+        .map(r => r.marker),
+      conclusionOnly: steering || mode === '--idle'
+    }
+    fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
+    console.log('evidence', path.basename(output))
+  }
+} catch (e) {
+  if (page) {
+    console.log(trace?.events)
+    console.log('Failed step. See local failure.png in', path.basename(output))
+    await page.screenshot({ path: output + '/failure.png', timeout: 5000 }).catch(() => {})
+  }
+  throw e
+} finally {
+  scenario?.progress?.open()
+  scenario?.finish?.open()
+  release.open()
+  hold.open()
+  try {
+    await page?.close()
+    await browser?.close()
+  } finally {
+    const stop = cli('gateway', 'stop', '--yes')
+    await provider.close()
+    if (stop.status !== 0) console.warn('Check sandbox shutdown', stop.status)
+    sandbox.cleanup()
+  }
+}

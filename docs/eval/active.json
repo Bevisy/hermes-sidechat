@@ -1,0 +1,175 @@
+{
+  "scenario": "--active",
+  "date": "2026-12-27T17:08:26.956Z",
+  "os": "darwin 27.3.0 arm64",
+  "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
+  "plugin": "98dee45240763367bff0d467afebd0dd9c2882606b997bbdcac86ef433ca170f",
+  "shell": "Portal / headless webapp",
+  "events": [
+    {
+      "ms": 3700,
+      "event": "prompt.submit"
+    },
+    {
+      "ms": 3737,
+      "event": "prompt.submit.ack",
+      "generation": null,
+      "status": "queued"
+    },
+    {
+      "ms": 3749,
+      "event": "message.start",
+      "seq": 3,
+      "generation": 1
+    },
+    {
+      "ms": 69821,
+      "event": "tool.start",
+      "seq": 13,
+      "generation": 1
+    },
+    {
+      "ms": 69978,
+      "event": "session.steer",
+      "generation": 1
+    },
+    {
+      "ms": 70036,
+      "event": "session.steer.ack",
+      "generation": 1,
+      "status": "queued"
+    },
+    {
+      "ms": 74558,
+      "event": "tool.complete",
+      "seq": 14,
+      "generation": 1
+    },
+    {
+      "ms": 76541,
+      "event": "tool.start",
+      "seq": 21,
+      "generation": 1
+    },
+    {
+      "ms": 76792,
+      "event": "tool.complete",
+      "seq": 22,
+      "generation": 1
+    },
+    {
+      "ms": 77698,
+      "event": "message.complete",
+      "seq": 31,
+      "generation": 1,
+      "outcome": "completed"
+    }
+  ],
+  "reads": [
+    [
+      {
+        "event": "session.history",
+        "ms": 6950
+      },
+      {
+        "event": "llm.oneshot",
+        "ms": 6958
+      }
+    ],
+    [
+      {
+        "event": "session.history",
+        "ms": 23139
+      },
+      {
+        "event": "llm.oneshot",
+        "ms": 23166
+      }
+    ],
+    [
+      {
+        "event": "session.history",
+        "ms": 27417
+      },
+      {
+        "event": "llm.oneshot",
+        "ms": 27425
+      }
+    ],
+    [
+      {
+        "event": "session.history",
+        "ms": 34035
+      },
+      {
+        "event": "llm.oneshot",
+        "ms": 34040
+      },
+      {
+        "event": "llm.oneshot",
+        "ms": 46231
+      }
+    ]
+  ],
+  "route": "selfhost/DeepSeek-V4.1-Flash",
+  "procedure": "system",
+  "draftPreserved": true,
+  "model": "selfhost/DeepSeek-V4.1-Flash",
+  "task": "Inventory RIVER. Use the latest warehouse count. Reserve 3 crates by default. Report the available quantity (total minus reserve) as RIVER-N.",
+  "discussion": [
+    {
+      "question": "Private note J7K. Keep it here. Compare two possible reserves for this task, first 6 crates, second 11 crates. Discuss only, no changes.",
+      "action": "discuss",
+      "text": "With the latest warehouse total T, reserve 6 reports RIVER-(T−6), while reserve 11 reports RIVER-(T−11). Reserve 11 therefore leaves 5 fewer crates available than reserve 6. Relative to the default reserve of 3, reserve 6 reduces availability by 3 crates and reserve 11 by 8. The exact RIVER-N values cannot be calculated without the latest warehouse count; if T is below the chosen reserve, the reported available quantity would be negative. No changes made."
+    },
+    {
+      "question": "Check the main chat again. What is the latest count now? Just report progress.",
+      "action": "discuss",
+      "text": "Latest visible count in the main chat is 36 crates. No newer warehouse count is shown yet."
+    },
+    {
+      "question": "Has the count changed since I asked? Compare the previous reading to the latest. No action yet.",
+      "action": "discuss",
+      "text": "Yes, the count has changed. The previous reading was 36 crates; the latest main-chat recount is 52 crates and replaces the initial count, an increase of 16. No action taken."
+    },
+    {
+      "question": "Apply our second reserve option to the latest count now and have the main task continue. No need to calculate it here.",
+      "action": "steer",
+      "text": "Apply the second reserve option of 11 crates to the latest count of 52, then continue the main task and report the available quantity as RIVER-N."
+    }
+  ],
+  "draft": "RIVER: replace the default reserve of 3 crates with 11 crates; use the latest count of 52; report the available quantity as RIVER-N.",
+  "quality": {
+    "options": true,
+    "firstCount": true,
+    "recount": true,
+    "language": true,
+    "decision": true
+  },
+  "snapshots": [
+    "",
+    "Initial count: 36 crates.\n",
+    "Initial count: 36 crates.\nRecount: 52 crates. This replaces the initial count.",
+    "Initial count: 36 crates.\nRecount: 52 crates. This replaces the initial count.",
+    "Initial count: 36 crates.\nRecount: 52 crates. This replaces the initial count."
+  ],
+  "expected": "RIVER-41",
+  "command": "echo RIVER-41",
+  "executed": true,
+  "stdout": "RIVER-41",
+  "final": "RIVER-41",
+  "adopted": true,
+  "passed": true,
+  "composers": [
+    {
+      "top": 793,
+      "bottom": 847,
+      "radius": "12px"
+    },
+    {
+      "top": 793,
+      "bottom": 847,
+      "radius": "12px"
+    }
+  ]
+}

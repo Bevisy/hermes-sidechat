@@ -1,0 +1,5 @@
+name: side-chat
+version: "0.1.0"
+description: Discuss live progress in a side conversation and steer the running chat with an agreed change.
+author: Bevisy
+requires_hermes: ">=1.1.1"

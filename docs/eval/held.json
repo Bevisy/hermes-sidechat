@@ -1,0 +1,59 @@
+{
+  "scenario": "--held",
+  "date": "2026-12-27T17:12:16.023Z",
+  "os": "darwin 27.3.0 arm64",
+  "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
+  "plugin": "98dee45240763367bff0d467afebd0dd9c2882606b997bbdcac86ef433ca170f",
+  "shell": "Portal / headless webapp",
+  "events": [
+    {
+      "ms": 3440,
+      "event": "prompt.submit"
+    },
+    {
+      "ms": 3539,
+      "event": "prompt.submit.ack",
+      "generation": null,
+      "status": "queued"
+    },
+    {
+      "ms": 3621,
+      "event": "message.start",
+      "seq": 3,
+      "generation": 1
+    },
+    {
+      "ms": 5106,
+      "event": "prompt.submit"
+    },
+    {
+      "ms": 5119,
+      "event": "prompt.submit.ack",
+      "generation": null,
+      "status": "queued"
+    },
+    {
+      "ms": 6136,
+      "event": "session.interrupt",
+      "generation": 1
+    },
+    {
+      "ms": 6207,
+      "event": "message.complete",
+      "seq": 15,
+      "generation": 1,
+      "outcome": "cancelled"
+    }
+  ],
+  "model": "scripted mock-model",
+  "draftPreserved": null,
+  "modelRequests": [
+    "U1-test"
+  ],
+  "sideRequests": [
+    "side",
+    "follow",
+    "apply"
+  ],
+  "conclusionOnly": false
+}
