@@ -700,18 +700,19 @@ function createTab(room, route, turns, initial) {
       const body = { ...params, text: '[Side Chat] ' + text }
       sent = true
       const r = running
-        ? await host.request('session.steer', { ...body, execution_generation: generation })
+        ? await host.request('session.steer', body)
         : await host.request('prompt.submit', { ...body, submission_id: localId, queued: true })
       if (disposed || state.get().chatId !== s.chatId) return
       if (r?.status === 'rejected' && r.delivered === false) {
         return update({ sending: false, unresolved: null, issue: 'rejected' })
       }
+      // Contract, not echo: the gateway answers a steer with {status:'queued', text} and a start
+      // with {status:'queued', admission_id} when it forwards the turn, or {status:'streaming'}
+      // when it starts the turn inline. It never echoes our session_id/submission_id and never
+      // returns an execution_generation, so those are recorded best-effort and never required.
       const accepted = running
-        ? r?.status === 'queued' && r.execution_generation === generation && r.text === body.text
-        : r?.session_id === session_id &&
-          r.submission_id === localId &&
-          r.admission_id &&
-          ['started', 'queued'].includes(r.status)
+        ? r?.status === 'queued' && r.text === body.text
+        : (['started', 'queued'].includes(r?.status) ? Boolean(r?.admission_id) : r?.status === 'streaming')
       if (!accepted) throw Error()
       room.changes = {
         turn: turnKey,
@@ -720,9 +721,9 @@ function createTab(room, route, turns, initial) {
       const receipt = {
         id: localId,
         text,
-        server: r.submission_id,
-        admission: r.admission_id,
-        generation: r.execution_generation,
+        ...(r.submission_id ? { server: r.submission_id } : {}),
+        ...(r.admission_id ? { admission: r.admission_id } : {}),
+        ...(Number.isSafeInteger(r.execution_generation) ? { generation: r.execution_generation } : {}),
         status: running ? 'accepted' : 'queued',
         at: new Date().toLocaleTimeString()
       }
