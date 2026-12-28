@@ -190,7 +190,7 @@ export async function liveProvider(hold, c, release) {
       }
       const kind = side ? (packet.review === true ? 'draft' : 'side') : 'main'
       const index = requests.filter(r => r.kind === 'main').length
-      if (fault || requests.length >= 9 || !JSON.stringify(messages).includes(c.main))
+      if (fault || requests.length >= (process.argv[2] === '--parallel' && process.argv[3] === 'retry' ? 10 : 9) || !JSON.stringify(messages).includes(c.main))
         throw Error('unrecognized request')
       if (side && body.tools?.length) throw Error('side tools')
       const row = { kind, messages, started: performance.now() }
@@ -352,7 +352,9 @@ export function assess(c, requests, draft, control) {
     assert.ok(payload.main.some(m => m.text.includes(c.main)))
     assert.equal(payload.question, c.questions.at(-1))
     assert.ok(payload.side.some(m => m.text === c.questions[0]))
-    assert.ok(payload.side.some(m => m.text === decision(side[0]).text.slice(0, 800)))
+    const firstAnswer = decision(side[0]).text.trim()
+    const excerpt = firstAnswer.length <= 800 ? firstAnswer : firstAnswer.slice(0, 399) + '…' + firstAnswer.slice(-400)
+    assert.ok(payload.side.some(m => m.role === 'assistant' && m.text === excerpt))
     assert.equal(decision(side[0]).action, 'discuss')
     assert.equal(decision(side.at(-1)).action, 'steer')
     assert.equal(decision(generated[0]).action, 'steer')

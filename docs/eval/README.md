@@ -1,45 +1,33 @@
 # Evaluation
 
-These are small, controlled integration tests on macOS ARM64 with Hermes 1.1.1, Portal Webapp, headless Chromium and a real Gateway. The JSON reports identify the Hermes commit, plugin SHA-256 and model. The current parallel run used GLM 5.3 Flash for both conversations at temperature 0.2. Seven scripted tests also used this build. The other live comparisons used DeepSeek V4.1 Flash at temperature 0.2 on an earlier P2 build. The only plugin change since those comparisons assigns a separate rendering key to each tab's message list. The results cover this setup only.
+The 0.3.0 release checks use Hermes 1.1.1, the Portal Webapp, headless Chromium and an isolated Gateway on macOS ARM64. The same GLM 5.3 Flash route at temperature 0.2 supplies both sides of the primary live tests. Each report records the exact plugin digest and Hermes revision. These controlled runs demonstrate behavior under the tested conditions. They do not estimate a production success rate. See [earlier failures and iterations](history/README.md).
 
-## Evidence for 0.3.0
-
-| Test | Main result | What reached the main task |
-| --- | --- | --- |
-| [MESA parallel](parallel.json) | MESA-17-29 | Two independent changes during one main tool call |
-| [MESA earlier](parallel-initial.json) | MESA-17-29 | Both changes reached the same turn |
-| [MESA partial](parallel-partial.json) | MESA-21-29 | West arrived, east had no receipt |
-| [RIVER control](active-control.json) | RIVER-49 | No change after four questions |
-| [RIVER change](active.json) | RIVER-41 | One amendment using the second reserve option |
-| [PINE control](real/control-revert.json) | PINE-42 | No change in response to a quoted instruction |
-| [PINE change](real/real-revert.json) | PINE-31 | One amendment keeping B available and freezing C |
-| [LIME control](real/control-tie.json) | LIME-NORTH twice | No steer after the user withdrew a change |
-| [LIME change](real/real-tie.json) | LIME-NORTH | One amendment to prioritize latency, breaking ties by price |
-| [NOVA follow-up](refresh.json) | NOVA-QKZD-482 | No change during or after the turn |
-
-In a [partial run](parallel-partial.json), both model reviews eventually generated valid changes. Only the west change reached the main agent. No east receipt appeared. That run did not record the Gateway replies to the reviews, so the point of loss remains uncertain. The harness now requires both Gateway replies before releasing the pair.
-
-The release checks count model errors even when the plugin delivered correctly.
-
-- Both LIME controls selected NORTH instead of EAST without any steer. This pair cannot establish a causal effect from the final selection alone. The verifier also checks what reached the next inference.
-- PINE executed the correct change. The side reviewer also forwarded an unnecessary instruction about not calculating the result in the explanation. The scope check failed.
-- NOVA generated an extra hyphen. Side Chat repeated the exact ID as requested. The verifier checks the main format independently of the read-back.
-
-The [lifecycle test](lifecycle.json) keeps a draft through a plugin reload, closes the actual Portal tab, keeps the archive and opens a blank chat on the same parent. It checks resuming as a sibling, preserving the other draft, renaming with F2, closing an inactive tab, navigating seven tabs in an overflowing strip, deleting with the keyboard, selecting streamed text and routing a /side draft without a main submission. Unit tests check that a delayed reply cannot repopulate the next chat, that new model inputs exclude archived text, and that uncertain delivery still blocks another send.
-
-The [idle test](idle.json) unloads and reloads the plugin after the main task completes. It checks that the restored panel can start one requested turn without waiting for the user to send another main message.
-
-The [panel test](panel.json) measured both one-line composers at y=793–847 with a 12 px corner radius at 1440×900. At 1280×760 the main toolbar wraps and both composers end at y=707. The other scripted runs cover [steering](steer.json), [idle submission](idle.json), [stopping](stop.json), [a paused queue](held.json), [reload](lifecycle.json) and [a lost receipt](lost.json).
+All 12 required GLM cases passed strict verification on the same plugin digest, including five parallel cases. The seven scripted checks also passed. This took 14 GLM attempts for 12 completed reports. On this build one GLM LIME control produced the correct answer without the required second command, and another returned no usable side response. Both attempts sent no amendments and failed the harness. A separate DeepSeek probe timed out on its first main-model call before Side Chat opened. Its [repeat](parallel-deepseek.json) completed both changes and returned MESA-17-29. The same parallel checks apply to both models. Interrupted attempts are excluded from completed-run counts.
 
 ## Parallel tabs
 
-A DeepSeek run exposed a stale answer on screen after switching tabs. The replies returned by the model were distinct. The fix remounts the message list on a tab change. The scripted panel test now switches three times and checks each visible answer. An idle reload timed out once and passed on repeat.
+The main task starts with east at 21 and west at 34. Each tab privately discusses a proposed change. Both then receive the same follow-up asking to apply the proposal from that tab. The adapter checks that side requests overlap, neither private marker appears in the sibling context, the visible answers match their tabs and the main draft remains intact. It holds completed Gateway review replies at the browser until the first tool starts. This lets the test control delivery order independently of inference speed. Neither review may trigger delivery before release.
 
-After the fix, two DeepSeek attempts stopped during review. One confirmed a missing Gateway result. Requesting disabled thinking on the other did not resolve the issue. The GLM run passed both review and delivery checks. Its east amendment repeated the old west count despite the single-region request. The main model applied both changes in the observed order. Reversing their order could change the outcome.
+| Live case | Expected main result | What the verifier checks |
+| --- | --- | --- |
+| [East first](parallel-normal.json) | MESA-17-29 | Two accepted assignments, east then west |
+| [West first](parallel-reverse.json) | MESA-17-29 | Same result with the submissions reversed |
+| [Same field](parallel-conflict.json) | MESA-17-34 | Both update east. Only 17 reaches main. The other tab shows a conflict for 29 |
+| [Empty review](parallel-retry.json) | MESA-17-29 | Replace one valid review response with empty text. One new model call recovers it. Each amendment arrives once |
+| [Lost acknowledgement](parallel-lostack.json) | MESA-17-34 | Drop the first accepted receipt before it reaches the browser. The main agent acts on it once. Neither a second mutation nor a duplicate is sent |
 
-Two overlapping requests discuss changing the east and west counts independently. Both follow-ups use the same wording and rely on the originating tab to resolve the proposed value. The harness checks the actual side requests for cross-tab markers, holds both reviews until the main tool starts, then verifies two ordered receipts, the next main request, command, stdout and final answer. Neither private marker may appear in the main request. The controlled timing tests concurrent delivery during a running turn. It does not measure how often a short task finishes before a review.
+The empty response and lost acknowledgement are injected faults. The model calls, Gateway routing, tool execution and final outputs are real. The verifier checks the next main inference, command, stdout and final answer as well as the ordered events in one execution generation. The tests do not exercise two separate Desktop clients writing to one session.
 
-An early MESA run timed out before delivery. The next run used a longer adapter deadline and a narrower instruction to preserve unrelated fields. Two further MESA attempts failed during review, including one run in isolation. The original harness held both model responses inside the Gateway timeout until the slower model finished. The parallel harness now delays the completed Gateway replies at the browser boundary. This preserves simultaneous release without consuming a faster request's model timeout. Two LIME attempts also stopped without delivery. Hermes 1.1.1 uses a 60-second default timeout for one-shot inference. Raising a client deadline cannot remove that limit. Run unrelated scenarios sequentially when the model is under load.
+## Single-tab controls
+
+| Case | Expected change | Control |
+| --- | --- | --- |
+| RIVER | [Reserve 11 after a recount](active.json) → 41 | [Keep reserve 3](active-control.json) → 49 |
+| PINE | [Restore B and freeze C](real/real-revert.json) → 31 | [Quoted instruction](real/control-revert.json) → 42 |
+| LIME | [Prefer latency](real/real-tie.json) → NORTH | [Withdraw the change](real/control-tie.json) → EAST |
+| NOVA | [Read the actual batch ID after completion](refresh.json) | No steer, separate main-format check |
+
+The scripted suite covers [panel layout and visible tab isolation](panel.json), [steering](steer.json), [idle submission](idle.json), [stopping](stop.json), [a paused queue](held.json), [archive, tab overflow and reload](lifecycle.json) and [a lost acknowledgement across reload](lost.json).
 
 ## Read progress while the main task runs
 
@@ -79,10 +67,10 @@ With Node.js 24.7 or later, run from the repository root.
 
 ```sh
 node --test tests/*.mjs
-node eval/verify.mjs --audit
+node eval/verify.mjs
 ```
 
-The verifier checks the current parallel and scripted reports against the exact plugin bytes. It checks the historical model comparisons against the pinned pre-fix SHA-256. Structural failures throw even in audit mode. Omit `--audit` to fail on model misses too.
+All current reports must match the exact plugin bytes. Historical reports are separate. Structural failures throw even in audit mode. Use `--audit` to inspect model misses without failing on those scores.
 
 For a fresh run use the Hermes source checkout identified by `source` in the reports, with Desktop workspace dependencies, a built `apps/desktop/dist-webapp`, the matching Python environment and Playwright Chromium headless shell. Set `HERMES_ROOT`, `HERMES_E2E_PYTHON` and `HERMES_E2E_CHROMIUM` if the defaults in [run.sh](../../eval/run.sh) do not match. No foreground Hermes window is required.
 
@@ -93,7 +81,9 @@ sh eval/run.sh --regression
 This exercises the panel, composer alignment, steer, idle start, user stop, paused queue, plugin lifecycle and lost acknowledgement using scripted responses. For real inference, supply `SIDECHAT_EVAL_URL` (a trusted OpenAI-compatible http loopback endpoint on 127.0.0.1 with a port and /v1), `SIDECHAT_MODEL` and `SIDECHAT_EVAL_KEY` to the test process. The adapter uses the key and removes it from the environment before launching Hermes. The provider must support tool calls. Live runs can incur charges.
 
 ```sh
-sh eval/run.sh --parallel
+for scenario in normal reverse conflict retry lostack; do
+  sh eval/run.sh --parallel "$scenario" || exit 1
+done
 sh eval/run.sh --active
 sh eval/run.sh --active-control
 sh eval/run.sh --matrix revert tie refresh

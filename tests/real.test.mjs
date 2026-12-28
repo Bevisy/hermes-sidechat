@@ -149,9 +149,10 @@ test('refresh requires a new assistant row, not an answer already present in the
 
 test('live context, side reasoning and amendment language fail independently', () => {
   const answers = ['6 vs 11', '36', '36 to 52', 'continue'].map((text, i) => ({
-    action: i === 3 ? 'steer' : 'discuss', text
+    action: i === 3 ? 'steer' : 'discuss',
+    text
   }))
-  const snapshots = ['', '36','36 then 52', '52', '52']
+  const snapshots = ['', '36', '36 then 52', '52', '52']
   const draft = 'RIVER reserve 11'
   const assessLive = () => activeQuality(snapshots, answers, draft, false)
   assert.ok(Object.values(assessLive()).every(Boolean))
@@ -161,4 +162,48 @@ test('live context, side reasoning and amendment language fail independently', (
   assert.equal(assessLive().recount, false)
   snapshots[1] = '36 and 52'
   assert.throws(assessLive)
+})
+
+test('live side history includes both ends of long answers', () => {
+  const rows = fixture()
+  const long = JSON.parse(rows[1].content).text + 'x'.repeat(810) + 'tail'
+  rows[1].content = JSON.stringify({ action: 'discuss', text: long })
+  const review = rows[3].messages[0]
+  const packet = JSON.parse(review.content)
+  packet.side[1].text = long.slice(0, 399) + '…' + long.slice(-400)
+  review.content = JSON.stringify(packet)
+  assert.ok(assess(c, rows, draft, false).passed)
+  packet.side[1].text = long.slice(0, 800)
+  review.content = JSON.stringify(packet)
+  assert.throws(() => assess(c, rows, draft, false), assert.AssertionError)
+})
+
+test('parallel scoring rejects missing delivery, stale fields and duplicate sends', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { checkParallel } = await import('../eval/parallel.mjs')
+  const sample = JSON.parse(readFileSync(new URL('../docs/eval/parallel-normal.json', import.meta.url)))
+  checkParallel(sample)
+  for (const mutate of [
+    r => {
+      r.checks[1].reached = false
+    },
+    r => {
+      r.checks[0].receipt = false
+    },
+    r => {
+      r.checks[0].draft += ' 西区保持 34'
+    },
+    r => r.order.reverse(),
+    r => {
+      r.private = false
+    },
+    r => {
+      r.stdout = 'MESA-17-34'
+    },
+    r => r.events.push(r.events.find(e => e.event === 'session.steer'))
+  ]) {
+    const r = structuredClone(sample)
+    mutate(r)
+    assert.throws(() => checkParallel(r), assert.AssertionError)
+  }
 })

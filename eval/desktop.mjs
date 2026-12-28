@@ -29,6 +29,8 @@ const refresh = mode === '--refresh'
 const active = mode.startsWith('--active')
 const control = mode === '--active-control' || refresh || mode === '--control'
 const parallel = mode === '--parallel'
+const variant = parallel ? process.argv[3] || 'normal' : ''
+if (parallel) assert.ok(['normal', 'reverse', 'conflict', 'retry', 'lostack'].includes(variant))
 const real = parallel || active || mode === '--real' || control
 const scenario = parallel ? parallelCase : active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
 if (real && !parallel && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
@@ -169,6 +171,7 @@ webapp:
   trace = record(monitor)
   let dropped = false
   const reviewReplies = []
+  let injected = false
   if (lost || parallel)
     await page.routeWebSocket(/\/api\/ws/, client => {
       const server = client.connectToServer()
@@ -176,11 +179,13 @@ webapp:
       const wire = Object.assign(new EventEmitter(), { url: () => client.url() })
       monitor.emit('websocket', wire)
       let id
-      const reviews = new Set()
+      const reviews = new Map()
+      const ready = []
       client.onMessage(data => {
         const msg = JSON.parse(data)
-        if (lost && msg.method === 'session.steer') id = msg.id
-        if (parallel && msg.method === 'llm.oneshot' && JSON.parse(msg.params.input).review) reviews.add(msg.id)
+        if ((lost || variant === 'lostack') && msg.method === 'session.steer') id = msg.id
+        if (parallel && msg.method === 'llm.oneshot' && JSON.parse(msg.params.input).review)
+          reviews.set(msg.id, msg.params.input.includes(parallelCase.lanes[0].tag) ? 0 : 1)
         wire.emit('framesent', { payload: data })
         server.send(data)
       })
@@ -192,10 +197,21 @@ webapp:
           return
         }
         // Synchronize completed reviews outside the Gateway model timeout.
-        if (reviews.delete(msg.id)) {
+        if (reviews.has(msg.id)) {
+          const lane = reviews.get(msg.id)
+          reviews.delete(msg.id)
+          if (variant === 'retry' && !injected && lane === 0 && msg.result?.text) {
+            injected = true
+            return client.send(JSON.stringify({...msg, result: {text: ''}}))
+          }
           reviewReplies.push(Boolean(msg.result?.text))
-          if (!msg.result) return client.send(data)
-          release.opened.then(() => client.send(data))
+          if (!msg.result?.text) return client.send(data)
+          ready[lane] = data
+          if (ready[0] && ready[1]) release.opened.then(() => {
+            const first = variant === 'reverse' ? 1 : 0
+            client.send(ready[first])
+            client.send(ready[1 - first])
+          })
           return
         }
         client.send(data)
@@ -224,13 +240,8 @@ webapp:
     await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
     const input = panel.locator('textarea')
     if (parallel) {
-      const result = await runParallel({ panel, input, provider, until, trace, hold, release, reviewReplies, main: h.composer(page) })
-      const report = { ...base(), ...result }
-      const dismiss = page.getByRole('button', { name: /Dismiss notification|关闭通知/ }).first()
-      if (await dismiss.isVisible()) {
-        await dismiss.click()
-        await dismiss.waitFor({ state: 'hidden' })
-      }
+      const result = await runParallel({ variant, panel, input, provider, until, trace, hold, release, reviewReplies, main: h.composer(page) })
+      const report = { ...base(), ...result, injected, dropped }
       await page.screenshot({ path: output + '/result.png' })
       fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
       checkParallel(report)

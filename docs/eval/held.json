@@ -1,44 +1,44 @@
 {
   "scenario": "--held",
-  "date": "2026-12-28T07:48:44.235Z",
+  "date": "2026-12-28T08:03:57.089Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "5a6b155bd358259d6fcfe5de9f87d976575f1a5a74098ba50732038c67f3b836",
+  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 2672,
+      "ms": 4080,
       "event": "prompt.submit"
     },
     {
-      "ms": 2824,
+      "ms": 4136,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 2923,
+      "ms": 4155,
       "event": "message.start",
       "seq": 3,
       "generation": 1
     },
     {
-      "ms": 4322,
+      "ms": 6128,
       "event": "prompt.submit"
     },
     {
-      "ms": 4338,
+      "ms": 6138,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 5395,
+      "ms": 7183,
       "event": "session.interrupt",
       "generation": 1
     },
     {
-      "ms": 5474,
+      "ms": 7262,
       "event": "message.complete",
       "seq": 15,
       "generation": 1,

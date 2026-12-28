@@ -717,8 +717,14 @@ test('legacy storage migrates in place and background replies preserve the activ
     ['alpha', 'beta']
   )
   assert.ok(requests.every((p) => !p.side.length))
-  assert.deepEqual(requests.map((p) => p.reference), ['A passage', 'B passage'])
-  assert.deepEqual(requests.map((p) => p.lastSent), ['A amendment', undefined])
+  assert.deepEqual(
+    requests.map((p) => p.reference),
+    ['A passage', 'B passage']
+  )
+  assert.deepEqual(
+    requests.map((p) => p.lastSent),
+    ['A amendment', undefined]
+  )
   gates.beta.resolve({ text: 'reply B' })
   await second
   b.update({ input: 'typing in B' })
@@ -763,9 +769,9 @@ for (const outcome of ['accepted', 'lost', 'closed', 'changed']) {
     }
     a.update({ draft: 'first' })
     b.update({ draft: 'second' })
-    const first = a.send(a.state.get().version, a.turn())
+    const first = a.send(a.state.get().version, a.turn(), 'east')
     await start.promise
-    const second = b.send(b.state.get().version, b.turn())
+    const second = b.send(b.state.get().version, b.turn(), 'west')
     assert.deepEqual(sent, ['[Side Chat] first'])
     if (outcome === 'closed') b.changeArchive('discard')
     if (outcome === 'changed') turns.set(new Map())
@@ -788,5 +794,77 @@ for (const outcome of ['accepted', 'lost', 'closed', 'changed']) {
         assert.equal(b.state.get().issue, 'unknown')
       }
     }
+  })
+}
+
+test('same or ambiguous fields stay blocked across archive and reload, then reset on a new generation', async () => {
+  const { a, open } = setup()
+  const b = a.room.add()
+  const sent = delivery()
+  a.update({ draft: 'East = 17' })
+  await a.send(a.state.get().version, a.turn(), 'east')
+  assert.ok(a.changeArchive('archive'))
+  const other = open('A')
+  assert.equal(other.state.get().chatId, b.state.get().chatId)
+  for (const field of ['east', 'eastcount', '']) {
+    other.update({ draft: 'change' })
+    await other.send(other.state.get().version, other.turn(), field)
+    assert.equal(other.state.get().issue, 'conflict')
+    assert.equal(other.state.get().draft, 'change')
+  }
+  assert.equal(sent.length, 1)
+  other.turn().generation++
+  await other.send(other.state.get().version, other.turn(), 'east')
+  assert.equal(sent.length, 2)
+})
+
+for (const [answer, expected] of [
+  ['东区 = 17件', true],
+  ['东区 = 17 件', true],
+  ['东区 = 7 件', false],
+  ['东区 = 17 件，西区 = 34 件', false],
+  ['北区 = 17 件', false],
+  ['东区 = 170 件', false]
+]) {
+  test('parallel review grounds one assignment: ' + answer, async () => {
+    const { a } = setup()
+    a.room.add()
+    const sent = delivery()
+    const transport = host.request
+    host.request = async (method, p) => {
+      if (method === 'session.history') return { messages: [{ role: 'user', text: '东区与西区分别是 21 和 34 件' }] }
+      if (method === 'llm.oneshot')
+        return { text: JSON.stringify({ action: 'steer', text: JSON.parse(p.input).review ? answer : 'go' }) }
+      return transport(method, p)
+    }
+    a.update({ input: '将东区改成 17 件，执行' })
+    await a.ask()
+    assert.equal(sent.length, Number(expected))
+    if (!expected) assert.equal(a.state.get().issue, 'conflict')
+  })
+}
+
+for (const outcome of ['recover', 'empty', 'exhausted', 'cancel', 'changed', 'invalid']) {
+  test('review retry never retries delivery: ' + outcome, async () => {
+    const { a, turns } = setup()
+    const calls = agent()
+    const request = host.request
+    let reviews = 0
+    host.request = async (method, p) => {
+      if (method === 'llm.oneshot' && JSON.parse(p.input).review) {
+        reviews++
+        if (outcome === 'cancel') a.update({ pending: null })
+        if (outcome === 'changed') turns.set(new Map())
+        if (outcome === 'invalid') return { text: '{invalid' }
+        if (reviews === 1 && outcome === 'empty') return { text: '' }
+        if (reviews === 1 || outcome === 'exhausted') throw Error('timeout')
+      }
+      return request(method, p)
+    }
+    a.update({ input: 'Apply it' })
+    await a.ask()
+    assert.equal(reviews, ['recover', 'empty', 'exhausted'].includes(outcome) ? 2 : 1)
+    assert.equal(calls.filter(Array.isArray).length, Number(['recover', 'empty'].includes(outcome)))
+    if (outcome === 'exhausted') assert.equal(a.state.get().input, 'Apply it')
   })
 }

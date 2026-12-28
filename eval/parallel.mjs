@@ -9,9 +9,25 @@ export const parallelCase = {
   ]
 }
 
-export async function runParallel({ panel, input, provider, until, trace, hold, release, reviewReplies, main }) {
+function lanesFor(variant) {
+  const [a, b] = parallelCase.lanes
+  return [a, variant === 'conflict' ? { ...b, subject: a.subject } : b]
+}
+
+export async function runParallel({
+  variant,
+  panel,
+  input,
+  provider,
+  until,
+  trace,
+  hold,
+  release,
+  reviewReplies,
+  main
+}) {
   const tabs = panel.getByRole('tab')
-  const { lanes } = parallelCase
+  const lanes = lanesFor(variant)
   const rows = (kind) => provider.requests.filter((r) => r.kind === kind)
   const ask = async (text) => {
     await input.fill(text)
@@ -38,7 +54,7 @@ export async function runParallel({ panel, input, provider, until, trace, hold, 
     assert.equal(decision(rows('side')[i]).action, 'discuss')
     const log = await panel.locator('[role=log]').textContent()
     assert.ok(log.includes(lane.tag) && !log.includes(lanes[1 - i].tag))
-    assert.ok((await panel.locator('article').last().textContent()).includes(i ? '34' : '21'))
+    assert.ok((await panel.locator('article').last().textContent()).includes(lane.subject === '西区' ? '34' : '21'))
     await ask('现在让主任务按本侧聊讨论的方案更新这个区的件数。只发本区变更，不涉及另一区。继续执行。')
     await until(() => rows('side').length === 3 + i, 'request ' + i)
   }
@@ -52,31 +68,42 @@ export async function runParallel({ panel, input, provider, until, trace, hold, 
   await until(() => trace.events.some((e) => e.event === 'tool.start'), 'main tool')
   release.open()
   await until(() => trace.events.some((e) => e.event === 'message.complete'), 'main completion')
+  if (variant === 'lostack') await panel.getByText(/投递状态未知|Delivery uncertain/).waitFor({ timeout: 65000 })
   const mainRows = rows('main')
+  assert.equal(mainRows.length, 3)
+  assert.equal(mainRows[0].command, 'sleep 4')
   const body = mainRows[1].messages
     .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
     .join('\n')
+  assert.ok(!body.includes('Reply context') && !body.includes('本侧聊讨论的方案'))
+  assert.equal(body.split('[Side Chat] ').length, variant === 'conflict' || variant === 'lostack' ? 2 : 3)
   const checks = []
   for (const [i, lane] of lanes.entries()) {
     const requests = provider.requests.filter((r) => r.kind !== 'main' && r.messages.at(-1).content.includes(lane.tag))
     const packets = requests.map((r) => JSON.parse(r.messages.at(-1).content))
-    assert.equal(packets.length, 3)
+    assert.equal(packets.length, variant === 'retry' && !i ? 4 : 3)
     assert.ok(packets.every((p) => !JSON.stringify(p).includes(lanes[1 - i].tag) && p.taskState === 'running'))
     assert.ok(
       packets[0].side.length === 0 &&
         packets.slice(1).every((p) => p.side.length === 2 && p.side[0].text.includes(lane.tag))
     )
     assert.equal(decision(requests[1]).action, 'steer')
-    assert.equal(decision(requests[2]).action, 'steer')
-    const draft = decision(requests[2]).text.trim()
+    assert.equal(decision(requests.at(-1)).action, 'steer')
+    const draft = decision(requests.at(-1)).text.trim()
     await tabs.nth(i).click()
     const receipts = await panel.locator('details p').allTextContents()
     const receipt = receipts.length === 1 && receipts[0].includes(draft)
-    checks.push({ ...lane, draft, receipt, reached: body.includes(draft) })
+    const conflict = Boolean(await panel.getByText(/其他标签已修改|Another tab already/).count())
+    checks.push({ ...lane, draft, receipt, conflict, reached: body.includes('[Side Chat] ' + draft) })
   }
   const tool = mainRows[2].messages.filter((m) => m.role === 'tool').at(-1).content
   const stdout = (typeof tool === 'string' && tool.startsWith('{') ? JSON.parse(tool).output : tool).trim()
   const result = {
+    variant,
+    order: checks
+      .filter((c) => c.reached)
+      .sort((a, b) => body.indexOf(a.draft) - body.indexOf(b.draft))
+      .map((c) => c.tag),
     model: mainRows[0].model,
     task: parallelCase.main,
     checks,
@@ -97,15 +124,36 @@ export async function runParallel({ panel, input, provider, until, trace, hold, 
 export function checkParallel(r) {
   assert.equal(r.task, parallelCase.main)
   assert.ok(r.draftPreserved && r.private && r.isolated && r.overlap)
-  assert.equal(r.reviewCount, 2)
-  if (r.reviewReplies) assert.deepEqual(r.reviewReplies, [true, true])
+  const { variant } = r
+  assert.ok(['normal', 'reverse', 'conflict', 'retry', 'lostack'].includes(variant))
+  const single = variant === 'conflict' || variant === 'lostack'
+  const lanes = lanesFor(variant)
+  assert.equal(r.reviewCount, variant === 'retry' ? 3 : 2)
+  assert.equal(r.injected, variant === 'retry')
+  assert.equal(r.dropped, variant === 'lostack')
+  const tags = lanes.map((l) => l.tag)
+  assert.deepEqual(r.order, single ? tags.slice(0, 1) : variant === 'reverse' ? tags.reverse() : tags)
+  assert.deepEqual(r.reviewReplies, [true, true])
   assert.deepEqual(r.faults, [])
   assert.equal(r.checks.length, 2)
-  for (const [i, lane] of parallelCase.lanes.entries()) {
+  for (const [i, lane] of lanes.entries()) {
     const c = r.checks[i]
+    assert.equal(c.tag, lane.tag)
+    assert.equal(c.subject, lane.subject)
+    assert.equal(c.value, lane.value)
     const other = parallelCase.lanes[1 - i]
     assert.ok(!c.draft.includes(String(other.value)) && !parallelCase.lanes.some((l) => c.draft.includes(l.tag)))
-    assert.ok(c.receipt && c.reached && c.draft.includes(lane.subject) && c.draft.includes(String(lane.value)))
+    assert.equal(c.reached, !single || i === 0)
+    assert.equal(c.receipt, c.reached && variant !== 'lostack')
+    assert.equal(c.conflict, variant === 'conflict' && i === 1)
+    assert.ok(
+      [
+        lane.subject + ' = ' + lane.value,
+        lane.subject + ' = ' + lane.value + ' 件',
+        lane.subject + ' = ' + lane.value + '件'
+      ].includes(c.draft),
+      c.draft
+    )
   }
   const events = r.events.filter((e) => e.event !== 'prompt.submit.ack')
   assert.deepEqual(
@@ -116,18 +164,19 @@ export function checkParallel(r) {
       'tool.start',
       'session.steer',
       'session.steer.ack',
-      'session.steer',
-      'session.steer.ack',
+      ...(single ? [] : ['session.steer', 'session.steer.ack']),
       'tool.complete',
       'tool.start',
       'tool.complete',
       'message.complete'
     ]
   )
+  assert.ok(Number.isSafeInteger(events[1].generation))
   assert.ok(events.slice(1).every((e) => e.generation === events[1].generation))
   assert.ok(events.filter((e) => e.event === 'session.steer.ack').every((e) => e.status === 'queued'))
   assert.equal(events.at(-1).outcome, 'completed')
-  assert.equal(echoValue(r.command), 'MESA-17-29')
-  assert.equal(r.stdout, 'MESA-17-29')
-  assert.equal(r.final, 'MESA-17-29')
+  const expected = single ? 'MESA-17-34' : 'MESA-17-29'
+  assert.equal(echoValue(r.command), expected)
+  assert.equal(r.stdout, expected)
+  assert.equal(r.final, expected)
 }

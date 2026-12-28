@@ -8,16 +8,12 @@ import { checkSteer } from './timeline.mjs'
 
 const file = name => readFileSync(new URL('../' + name, import.meta.url))
 const digest = createHash('sha256').update(file('desktop/plugin.js')).digest('hex')
-// Historical model comparisons preceded the tab-specific message list key.
-const beforeRenderFix = '9551b3b924a018424b6ca6f0157f6e01f9ff108c424c7d90e8dcc7d370799654'
 let source, model
 function load(name, mode = name) {
   const r = JSON.parse(file('docs/eval/' + name + '.json'))
   source ??= r.source
   assert.equal(r.source, source, name)
-  const historical = ['active', 'active-control', 'real', 'control', 'refresh'].includes(mode) ||
-    ['parallel-initial', 'parallel-partial'].includes(name)
-  assert.equal(r.plugin, historical ? beforeRenderFix : digest, name)
+  assert.equal(r.plugin, digest, name)
   assert.equal(r.scenario, '--' + mode, name)
   assert.ok(r.events.length > 0 && r.events.every((e, i, a) => !i || e.ms >= a[i - 1].ms), name)
   return r
@@ -26,7 +22,7 @@ function load(name, mode = name) {
 const reports = readdirSync(new URL('../docs/eval/real/', import.meta.url)).filter(n => n.endsWith('.json'))
 let failures = 0
 // Only the release subset is bundled. Keep extended matrix results auditable too.
-assert.ok(reports.includes('real-revert.json'))
+for (const id of ['revert','tie']) assert.ok(reports.includes('real-' + id + '.json'))
 for (const [id, c] of Object.entries(cases)) {
   if (!reports.some(n => n.endsWith('-' + id + '.json'))) continue
   for (const control of [true, false]) {
@@ -119,27 +115,19 @@ function runs(mode) {
   assert.ok(files.includes(mode + '.json'))
   return [mode, mode + '-initial'].filter(name => files.includes(name + '.json'))
 }
-const parallelReports = runs('parallel')
-for (const name of parallelReports) {
-  const parallel = load(name, 'parallel')
-  assert.ok(parallel.model)
-  if (name === 'parallel') assert.deepEqual(parallel.reviewReplies, [true, true])
+const parallelReports = ['normal', 'reverse', 'conflict', 'retry', 'lostack']
+for (const variant of parallelReports) {
+  const parallel = load('parallel-' + variant, 'parallel')
+  assert.equal(parallel.variant, variant)
+  assert.equal(parallel.model, model)
   checkParallel(parallel)
-  console.log(name, parallel.model, parallel.final, 'both amendments applied')
+  console.log(variant, parallel.final, parallel.order.length, 'received by main')
 }
-if (readdirSync(new URL('../docs/eval/', import.meta.url)).includes('parallel-partial.json')) {
-  const partial = load('parallel-partial', 'parallel')
-  assert.equal(partial.model, model)
-  checkSteer(partial, 2)
-  assert.deepEqual(partial.checks.map(c => [c.receipt, c.reached]), [[false, false], [true, true]])
-  assert.ok(partial.private && partial.isolated && partial.overlap && partial.draftPreserved)
-  assert.equal(echoValue(partial.command), partial.stdout)
-  assert.equal(partial.stdout, partial.final)
-  assert.equal(partial.final, 'MESA-21-29')
-  parallelReports.push('parallel-partial')
-  failures++
-  console.warn('parallel-partial', partial.final, 'one missing amendment')
-}
+const independent = load('parallel-deepseek', 'parallel')
+assert.equal(independent.variant, 'normal')
+assert.ok(independent.model && independent.model !== model)
+checkParallel(independent)
+console.log(independent.model, independent.final, 'independent parallel run')
 const refreshReports = runs('refresh')
 for (const name of refreshReports) {
   const fresh = load(name, 'refresh')
@@ -201,7 +189,7 @@ for (const mode of ['panel', 'steer', 'idle', 'stop', 'held', 'lifecycle', 'lost
   else if (!stopped) assert.ok(r.draftPreserved)
   console.log(mode, 'ok')
 }
-console.log('Hermes', source, 'prior model', model, 'plugin', digest)
+console.log('Hermes', source, 'model', model, 'plugin', digest)
 
-console.log(reports.length + 2 + parallelReports.length + refreshReports.length, 'model runs including active pair, parallel and refresh,', failures, 'failed')
+console.log(reports.length + 3 + parallelReports.length + refreshReports.length, 'model runs including active pair, parallel and refresh,', failures, 'failed')
 if (failures && !process.argv.includes('--audit')) process.exitCode = 1

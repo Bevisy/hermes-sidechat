@@ -47,7 +47,7 @@ Try `/side` only after **Open Side Chat** is available. This command is handled 
 
 If the command is missing, check `hermes plugins list`, the selected profile, and whether the plugin is enabled. Remove any duplicate development copy from the desktop-plugins directory after backing it up. If there is no reply, check the active connection and the model's support for structured responses.
 
-A paused queue, active goal, changed execution, missing history or storage failure can block delivery. Read the panel notice. For **Delivery uncertain**, check the main chat before acknowledging the warning. Side Chat never retries the prompt automatically.
+A paused queue, active goal, changed execution, missing history or storage failure can block delivery. Read the panel notice. For **Delivery uncertain**, check the main chat before acknowledging the warning. Side Chat may retry a failed model review once. It never retries a main-chat delivery automatically. If a tab says another tab changed the same field, review the first receipt. Make any correction in that tab during the same turn. Closing or archiving a tab does not release its field. Resume the archive if needed.
 
 ## Update or remove
 

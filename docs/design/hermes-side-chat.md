@@ -41,6 +41,14 @@ A snapshot describes the moment of the question. Progress can change during infe
 4. For a running turn, call `session.steer` with its execution generation. For an explicit request to start a new turn while idle, use `prompt.submit` with a new submission ID and an empty, unpaused queue. Neither path uses quoted replies. The original main composer is left intact.
 5. Match the receipt to the submitted text and generation or the submission and session IDs. A lost or ambiguous receipt requires the user to check the main chat. There is no automatic retry or conversion of a stale steer to a new turn.
 
+## Concurrent changes
+
+The two inference calls run independently in each tab. A missing or empty review can be retried once with the same input if the tab still owns the request and the turn remains valid. A model refusal, malformed decision or delivery error never triggers that retry.
+
+For a single field in a running multi-tab workspace, the reviewer is asked to emit only `field = value`. The field must occur in the supplied main context and the side discussion. The new literal must occur in the side discussion. Numeric matching tolerates spacing around units. The model can still pick a wrong value that appeared earlier.
+
+After acquiring the delivery queue slot, compare the field to those already accepted in this live session and execution generation. Normalize case, Unicode width and common separators. Identical labels and labels contained in each other conflict. A free-form update has unknown scope and conflicts with any other tab. An acknowledged update records the field and originating tab ID in the same parent record as the receipt. Only that tab may correct the field during the turn. A new generation starts with no reservations. A lost receipt blocks all tabs pending inspection. This design serializes writes within one plugin instance. Separate clients, aliases and semantically related fields can still conflict.
+
 ## Limits
 
 Two calls to the same model can make correlated errors. Agreement covers only the action type. Model instructions and text filters cannot guarantee intent, confidentiality or resistance to misleading content. A steer does not rewind completed work. An accepted steer may arrive too late to affect a result. The [evaluation](../eval/README.md) therefore checks the subsequent model input, command, output and final answer separately.
