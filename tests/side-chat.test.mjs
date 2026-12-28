@@ -152,7 +152,7 @@ function delivery(result) {
   host.request = async (method, p) => {
     if (method === 'session.control.read') return { control: { goal: null } }
     calls.push([method, p])
-    return result ? result(p) : { status: 'queued', text: p.text, execution_generation: 7 }
+    return result ? result(p) : { status: 'queued', text: p.text }
   }
   return calls
 }
@@ -169,7 +169,7 @@ function agent(action = 'steer', review = action) {
     }
     if (method === 'session.control.read') return { control: { goal: null } }
     calls.push([method, p])
-    return { status: 'queued', text: p.text, execution_generation: 7 }
+    return { status: 'queued', text: p.text }
   }
   return calls
 }
@@ -184,9 +184,77 @@ test('one natural-language decision steers once, using independent synthesis', a
   assert.equal(calls[1].goal, 'OAK')
   assert.deepEqual(calls[2], [
     'session.steer',
-    { profile: 'default', session_id: 'run-A', execution_generation: 7, text: '[Side Chat] final' }
+    { profile: 'default', session_id: 'run-A', text: '[Side Chat] final' }
   ])
   assert.equal(a.state.get().receipts.length, 1)
+})
+// The gateway's own prompt.submit answers: a queued start carries only the admission id, and an
+// inline start returns streaming. It never echoes our session_id/submission_id, so a fixture that
+// spreads the request back would hide the exact bug this pins.
+function realStart(result) {
+  const calls = []
+  host.request = async (method, p) => {
+    if (method === 'session.history') return { messages: history }
+    if (method === 'llm.oneshot') {
+      const context = JSON.parse(p.input)
+      calls.push(context)
+      return { text: JSON.stringify({ action: 'start', text: context.review ? 'final' : 'proposal' }) }
+    }
+    if (method === 'session.control.read') return { control: { goal: null } }
+    if (method === 'session.resume') {
+      return {
+        session_id: 'run-A',
+        stored_session_id: 'A',
+        last_sequence: 18,
+        execution_generation: 0,
+        running: false,
+        queue_held: false,
+        pending: []
+      }
+    }
+    calls.push([method, p])
+    return result
+  }
+  return calls
+}
+function idleStart(result) {
+  const { a, turns } = setup()
+  turns.set(new Map())
+  state.busy.set(false)
+  const calls = realStart(result)
+  a.update({ input: 'please check the result' })
+  return { a, calls }
+}
+test('start accepts the real prompt.submit contract: queued + admission id, no echoed ids', async () => {
+  const { a, calls } = idleStart({ status: 'queued', admission_id: 'adm-1', forwarded: true })
+  await a.ask()
+  const submitted = calls.filter((c) => c[0] === 'prompt.submit')
+  assert.equal(submitted.length, 1)
+  const receipt = a.state.get().receipts.at(-1)
+  assert.equal(receipt?.status, 'queued')
+  assert.equal(receipt?.text, submitted[0][1].text.slice('[Side Chat] '.length))
+  assert.equal(receipt?.admission, 'adm-1')
+  assert.equal(receipt?.server, undefined)
+  assert.equal(a.state.get().issue, '')
+  assert.equal(a.state.get().unresolved, null)
+  // The gateway resolves the chat from the request; it just does not echo it back.
+  assert.equal(submitted[0][1].session_id, 'run-A')
+  assert.equal(submitted[0][1].submission_id, receipt.id)
+})
+test('start rejects a queued response with the admission id stripped', async () => {
+  const { a, calls } = idleStart({ status: 'queued', forwarded: true })
+  await a.ask()
+  assert.equal(calls.filter((c) => c[0] === 'prompt.submit').length, 1)
+  assert.equal(a.state.get().receipts.length, 0)
+  assert.equal(a.state.get().issue, 'unknown')
+  assert.ok(a.state.get().unresolved)
+})
+test('start accepts the gateway inline-streaming reply when it starts the turn itself', async () => {
+  const { a } = idleStart({ status: 'streaming', user_row_id: 42 })
+  await a.ask()
+  assert.equal(a.state.get().receipts.length, 1)
+  assert.equal(a.state.get().receipts[0].status, 'queued')
+  assert.equal(a.state.get().issue, '')
 })
 test('no relay when either model declines or when the requested action mismatches main state', async () => {
   for (const [first, second] of [
@@ -221,7 +289,7 @@ test('timeouts and ambiguous refusals retain a durable lock and never fall back 
       throw Error('timeout')
     },
     () => ({ status: 'rejected' }),
-    () => ({ status: 'queued', execution_generation: 9 })
+    () => ({ status: 'queued' })
   ]) {
     const { a, open } = setup()
     const calls = delivery(result)
@@ -482,7 +550,7 @@ test('late activation recovers only a matching idle session and never releases a
       }
       if (method === 'prompt.submit') {
         calls.push([method, params])
-        return { status: 'queued', admission_id: 'a', ...params }
+        return { status: 'queued', admission_id: 'a' }
       }
       return request(method, params)
     }
@@ -765,7 +833,7 @@ for (const outcome of ['accepted', 'lost', 'closed', 'changed']) {
         await gate.promise
         if (outcome === 'lost') throw Error('no receipt')
       }
-      return { status: 'queued', execution_generation: 7, text: params.text }
+      return { status: 'queued', text: params.text }
     }
     a.update({ draft: 'first' })
     b.update({ draft: 'second' })
