@@ -35,9 +35,14 @@ const hooks = registerHooks({
       : next(name, ctx)
   }
 })
-const { default: plugin, externalRequest, captureProgress, createSession, visibleRows, repeatsStep } = await import(
-  '../desktop/plugin.js'
-)
+const {
+  default: plugin,
+  externalRequest,
+  captureProgress,
+  createWorkspace,
+  visibleRows,
+  repeatsStep
+} = await import('../desktop/plugin.js')
 hooks.deregister()
 delete globalThis.testSDK
 
@@ -65,7 +70,7 @@ function setup() {
     state.focusedStoredSessionId.set(name)
     state.focusedSessionOwner.set({ profile, connectionId })
     state.connectionId.set(connectionId)
-    return createSession(ctx, JSON.stringify([connectionId, profile, name, 'run-' + name]), turns)
+    return createWorkspace(ctx, JSON.stringify([connectionId, profile, name, 'run-' + name]), turns).current()
   }
   return { open, a: open('A'), turns, db, ctx }
 }
@@ -581,27 +586,28 @@ test('archive is bounded, filters sensitive input and preserves drafts on write 
   assert.equal(chat.state.get().input, 'keep this')
 })
 
-test('independent IDs survive reload and rename, resume swaps and delete is scoped', () => {
+test('independent IDs survive reload and rename, resume opens a sibling and delete is scoped', () => {
   const { a, open } = setup()
   a.update({ input: 'alpha', reference: 'OAK' })
   const id = a.state.get().chatId
   assert.equal(open('A').state.get().chatId, id)
   assert.ok(a.changeArchive('archive'))
-  const other = a.state.get().chatId
-  assert.notEqual(id, other)
-  assert.equal(a.state.get().reference, '')
-  a.update({ input: 'beta' })
-  assert.ok(a.changeArchive('rename', id, 'One'))
-  assert.ok(a.changeArchive('resume', id))
-  assert.equal(a.state.get().name, 'One')
-  assert.equal(a.state.get().input, 'alpha')
-  assert.equal(a.state.get().reference, 'OAK')
-  assert.equal(a.state.get().archives[0].id, other)
-  assert.equal(a.state.get().archives[0].input, 'beta')
-  assert.ok(a.changeArchive('delete', other))
+  const other = a.room.current()
+  assert.notEqual(id, other.state.get().chatId)
+  assert.equal(other.state.get().reference, '')
+  other.update({ input: 'beta' })
+  assert.ok(other.changeArchive('rename', id, 'One'))
+  assert.ok(other.changeArchive('resume', id))
+  const resumed = a.room.current()
+  assert.equal(resumed.state.get().name, 'One')
+  assert.equal(resumed.state.get().input, 'alpha')
+  assert.equal(resumed.state.get().reference, 'OAK')
+  assert.equal(other.state.get().input, 'beta')
+  assert.ok(other.changeArchive('archive'))
+  assert.ok(resumed.changeArchive('delete', other.state.get().chatId))
   assert.equal(open('A').state.get().archives.length, 0)
-  assert.equal(a.changeArchive('resume', other), false)
-  assert.equal(a.state.get().chatId, id)
+  assert.equal(resumed.changeArchive('resume', id), false)
+  assert.equal(resumed.state.get().chatId, id)
 })
 
 test('retrieve an early constraint without authorizing a selected quote or losing recent progress', async () => {
@@ -641,8 +647,8 @@ test('starting fresh while a reviewed amendment waits for control cannot send it
   gate.resolve({ control: { goal: null } })
   await pending
   assert.deepEqual(calls, ['session.control.read'])
-  assert.equal(a.state.get().draft, '')
-  assert.equal(a.state.get().sending, false)
+  assert.equal(a.room.current().state.get().draft, '')
+  assert.equal(a.room.current().state.get().sending, false)
 })
 
 test('composer middleware passes ordinary drafts through and scopes a selection to the original parent', () => {
@@ -656,27 +662,131 @@ test('composer middleware passes ordinary drafts through and scopes a selection 
   host.notify = (notice) => notices.push(notice.message)
   try {
     plugin.register({
-      ...ctx, i18n: { register() {}, t: key => key }, onEvent() {},
-      registerMany: entries => { items = Object.fromEntries(entries.map(e => [e.id, e.data])) },
-      onDispose: fn => { dispose = fn }
+      ...ctx,
+      i18n: { register() {}, t: (key) => key },
+      onEvent() {},
+      registerMany: (entries) => {
+        items = Object.fromEntries(entries.map((e) => [e.id, e.data]))
+      },
+      onDispose: (fn) => {
+        dispose = fn
+      }
     })
     const plain = { text: '/sideways note', attachments: ['a'] }
     assert.equal(items.side.handler(plain), plain)
     assert.equal(items.side.handler({ text: '/side hello' }), null)
-    assert.equal([...db.values()][0].input, 'hello')
+    assert.equal([...db.values()][0].tabs[0].input, 'hello')
     assert.equal(items.side.handler({ text: '/side overwrite' }), null)
-    assert.equal([...db.values()][0].input, 'hello')
+    assert.equal([...db.values()][0].tabs[0].input, 'hello')
     const menu = items.selection.items({ selection: 'keep separate' })[0]
     open('B')
     menu.onSelect()
-    assert.deepEqual(notices, ['occupied', 'invalidRef'])
+    assert.deepEqual(notices, ['invalidRef'])
     assert.equal(db.size, 1)
     items.selection.items({ selection: 'B only' })[0].onSelect()
     assert.equal(open('B').state.get().reference, 'B only')
     dispose()
-    assert.equal(open('A').state.get().input, 'hello')
+    assert.equal(open('A').state.get().input, 'overwrite')
   } finally {
     for (const k of Object.keys(host)) if (!(k in saved)) delete host[k]
     Object.assign(host, saved)
   }
 })
+
+test('legacy storage migrates in place and background replies preserve the active composer', async () => {
+  const { db, open } = setup()
+  const key = JSON.stringify(['local', 'default', 'A'])
+  db.set(key, { chatId: 'legacy', input: 'alpha', archives: [{ id: 'saved', messages: [] }] })
+  const a = open('A')
+  const b = a.room.add()
+  const gates = { alpha: Promise.withResolvers(), beta: Promise.withResolvers() }
+  const requests = []
+  host.request = async (method, params) => {
+    if (method === 'session.history') return { messages: history }
+    const packet = JSON.parse(params.input)
+    requests.push(packet)
+    return gates[packet.question].promise
+  }
+  a.update({ reference: 'A passage', receipts: [{ text: 'A amendment' }] })
+  b.update({ input: 'beta', reference: 'B passage' })
+  const first = a.ask()
+  const second = b.ask()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(
+    requests.map((p) => p.question),
+    ['alpha', 'beta']
+  )
+  assert.ok(requests.every((p) => !p.side.length))
+  assert.deepEqual(requests.map((p) => p.reference), ['A passage', 'B passage'])
+  assert.deepEqual(requests.map((p) => p.lastSent), ['A amendment', undefined])
+  gates.beta.resolve({ text: 'reply B' })
+  await second
+  b.update({ input: 'typing in B' })
+  gates.alpha.resolve({ text: 'reply A' })
+  await first
+  const restored = open('A')
+  assert.equal(restored.state.get().input, 'typing in B')
+  assert.equal(restored.state.get().archives[0].id, 'saved')
+  const [left, right] = restored.room.tabs()
+  assert.equal(left.state.get().chatId, 'legacy')
+  assert.deepEqual(
+    left.state.get().messages.map((m) => m.text),
+    ['alpha', 'reply A']
+  )
+  assert.deepEqual(
+    right.state.get().messages.map((m) => m.text),
+    ['beta', 'reply B']
+  )
+  assert.equal(a.state.get().unread, true)
+  assert.equal(a.room.current(), b)
+  a.room.select(a)
+  assert.equal(a.state.get().unread, false)
+})
+
+for (const outcome of ['accepted', 'lost', 'closed', 'changed']) {
+  test('concurrent tab deliveries share one lock: ' + outcome, async () => {
+    const { a, turns, open } = setup()
+    const b = a.room.add()
+    const sent = []
+    const gate = Promise.withResolvers()
+    const start = Promise.withResolvers()
+    host.request = async (method, params) => {
+      if (method === 'session.control.read') return { control: { goal: null } }
+      assert.equal(method, 'session.steer')
+      sent.push(params.text)
+      if (sent.length === 1) {
+        start.resolve()
+        await gate.promise
+        if (outcome === 'lost') throw Error('no receipt')
+      }
+      return { status: 'queued', execution_generation: 7, text: params.text }
+    }
+    a.update({ draft: 'first' })
+    b.update({ draft: 'second' })
+    const first = a.send(a.state.get().version, a.turn())
+    await start.promise
+    const second = b.send(b.state.get().version, b.turn())
+    assert.deepEqual(sent, ['[Side Chat] first'])
+    if (outcome === 'closed') b.changeArchive('discard')
+    if (outcome === 'changed') turns.set(new Map())
+    gate.resolve()
+    await Promise.all([first, second])
+    if (outcome === 'accepted') {
+      assert.deepEqual(sent, ['[Side Chat] first', '[Side Chat] second'])
+      assert.deepEqual(
+        a.state.get().receipts.map((r) => r.text),
+        ['first']
+      )
+      assert.deepEqual(
+        b.state.get().receipts.map((r) => r.text),
+        ['second']
+      )
+    } else {
+      assert.equal(sent.length, 1)
+      if (outcome === 'lost') {
+        assert.ok(open('A').state.get().unresolved)
+        assert.equal(b.state.get().issue, 'unknown')
+      }
+    }
+  })
+}

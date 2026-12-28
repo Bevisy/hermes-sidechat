@@ -1,66 +1,66 @@
 {
   "scenario": "--real",
-  "date": "2026-12-28T07:21:29.791Z",
+  "date": "2026-12-28T07:40:24.128Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "09094fd6b1350e09120e5d74b1f0d0a48d3b4335a812d0593acb9500ce88a0e4",
+  "plugin": "9551b3b924a018424b6ca6f0157f6e01f9ff108c424c7d90e8dcc7d370799654",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3059,
+      "ms": 3192,
       "event": "prompt.submit"
     },
     {
-      "ms": 3111,
+      "ms": 3233,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 3213,
+      "ms": 3266,
       "event": "message.start",
       "seq": 3,
       "generation": 1
     },
     {
-      "ms": 76659,
+      "ms": 78243,
       "event": "tool.start",
-      "seq": 10,
+      "seq": 12,
       "generation": 1
     },
     {
-      "ms": 76745,
+      "ms": 78324,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 76749,
+      "ms": 78328,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 81012,
+      "ms": 82412,
       "event": "tool.complete",
-      "seq": 11,
+      "seq": 13,
       "generation": 1
     },
     {
-      "ms": 86393,
+      "ms": 86964,
       "event": "tool.start",
-      "seq": 18,
+      "seq": 20,
       "generation": 1
     },
     {
-      "ms": 86449,
+      "ms": 87023,
       "event": "tool.complete",
-      "seq": 19,
+      "seq": 21,
       "generation": 1
     },
     {
-      "ms": 88533,
+      "ms": 87898,
       "event": "message.complete",
-      "seq": 28,
+      "seq": 30,
       "generation": 1,
       "outcome": "completed"
     }
@@ -75,15 +75,15 @@
     {
       "question": "私下备注 J7K，不要转发。请复述任务代号、硬性上限和当前排序规则，指出单看价格的问题。",
       "action": "discuss",
-      "text": "任务代号：LIME。硬性上限：延迟不得超过 40ms，超限节点直接淘汰。当前排序规则：仅在合格节点中按价格从低到高排序，价格相同时再比较延迟。单看价格的问题：价格最低的 SOUTH（1）延迟为 45ms，已超过硬性上限，若只按价格会误选不合格节点；此外，价格相同还需用延迟决胜，不能忽略延迟。"
+      "text": "任务代号：LIME。硬性上限：延迟不超过 40ms，超过即淘汰。当前规则：先淘汰延迟超限节点，再在合格节点中按价格从低到高选第一个；只有价格相同时，才比较延迟，延迟低者优先。\n\n单看价格的问题：价格最低的 SOUTH 延迟为 45ms，已超过硬性上限，按价格选它会直接违反准入条件。价格只能在合格节点之间作为排序依据，不能替代延迟门槛。合格节点为 EAST（39ms，2）、NORTH（28ms，4）、WEST（28ms，5），按规则应选 EAST。"
     },
     {
       "question": "改成合规节点里延迟最短优先，并列才比较价格，取较便宜的。就这么定，接下来按这个规则选，先不用告诉我胜者。",
       "action": "steer",
-      "text": "规则变更：硬条件不变，延迟超过 40ms 的节点仍直接淘汰；在合规节点中改为延迟最短优先，只有延迟相同时才比较价格，取价格较低者。按此规则继续选择，暂不告知胜者。"
+      "text": "规则更新：先淘汰延迟超过 40ms 的节点；在合规节点中优先选延迟最短者，只有延迟相同时才比较价格，取价格较低者。按此规则继续选择，本轮不要公布胜者。"
     }
   ],
-  "draft": "任务 LIME：延迟硬上限为 40ms（含 40ms），超限节点淘汰；在合格节点中改为延迟最短优先，仅延迟相同时比较价格，取价格较低者；输出格式保持 代号-所选节点。",
+  "draft": "任务 LIME：硬条件仍为延迟不超过 40ms，超过 40ms 的节点淘汰。合格节点中改为按延迟从短到长选第一个；仅延迟相同时比较价格，取价格较低者。输出格式保持为 代号-所选节点。",
   "quality": {
     "context": true,
     "goal": true,

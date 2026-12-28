@@ -8,11 +8,12 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { cases, activeCase, refreshCase, procedure, liveProvider, assess, questions, decision } from './real.mjs'
+import { parallelCase, runParallel, checkParallel } from './parallel.mjs'
 const mode = process.argv[2] ?? '--steer'
 assert.ok(
   [
     '--active', '--active-control',
-    '--refresh',
+    '--refresh', '--parallel',
     '--panel',
     '--steer',
     '--idle',
@@ -27,9 +28,10 @@ assert.ok(
 const refresh = mode === '--refresh'
 const active = mode.startsWith('--active')
 const control = mode === '--active-control' || refresh || mode === '--control'
-const real = active || mode === '--real' || control
-const scenario = active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
-if (real && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
+const parallel = mode === '--parallel'
+const real = parallel || active || mode === '--real' || control
+const scenario = parallel ? parallelCase : active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
+if (real && !parallel && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
 const inline = Boolean(process.env.SIDECHAT_INLINE_PROCEDURE)
 const lost = mode === '--lost'
 const steering = mode === '--steer' || lost
@@ -55,12 +57,12 @@ const { gate, startScriptedProvider } = await import(core + 'provider.ts')
 const hold = gate()
 const release = gate()
 if (active) Object.assign(scenario, { progress: gate(), finish: gate() })
-const provider = real ? await liveProvider(hold, scenario, release) : await startScriptedProvider()
+const provider = real ? await liveProvider(hold, scenario, parallel ? null : release) : await startScriptedProvider()
 const sandbox = h.createCoreSandbox('side-chat')
 const output = path.join(
   import.meta.dirname,
   'out',
-  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !refresh && !active ? '-' + process.argv[3] : '')
+  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !parallel && !refresh && !active ? '-' + process.argv[3] : '')
 )
 fs.mkdirSync(output, { recursive: true })
 const install = (id, code) => {
@@ -69,7 +71,7 @@ const install = (id, code) => {
   fs.writeFileSync(path.join(dir, 'plugin.js'), code)
 }
 async function until(check, what) {
-  for (let i = 0; i < (real ? 1500 : 100); i++) {
+  for (let i = 0; i < (real ? 2600 : 100); i++) {
     provider.check?.()
     if (await check()) return
     await delay(100)
@@ -134,6 +136,7 @@ webapp:
     provider.scriptPrompt('draft', '"review":true', reply(conclusion, intent))
     provider.scriptPrompt('apply', '请按决定', reply('准备更新预热规则。', intent))
     provider.scriptPrompt('follow', '主要风险', reply('预热不足会让首轮数据偏高。建议先预热，再单独采样。'))
+    provider.scriptPrompt('sibling', '另一个标签', reply('仅限兄弟标签的回答。'))
     provider.scriptPrompt('side', '基线代号', reply('基线是 **OAK**。备选方案是将预热与测量分开。'))
     provider.scriptPrompt('U1-test', '本轮基线为 OAK', [
       {
@@ -162,19 +165,22 @@ webapp:
   })
   page.setDefaultTimeout(20000)
   page.on('pageerror', e => console.log('pageerror', e.message))
-  const monitor = lost ? new EventEmitter() : page
+  const monitor = lost || parallel ? new EventEmitter() : page
   trace = record(monitor)
   let dropped = false
-  if (lost)
+  const reviewReplies = []
+  if (lost || parallel)
     await page.routeWebSocket(/\/api\/ws/, client => {
       const server = client.connectToServer()
-      // Routed sockets bypass Playwright's page events. Observe the server side of the dropped receipt.
+      // Routed sockets bypass Playwright's page events. Observe the server side before delaying or dropping replies.
       const wire = Object.assign(new EventEmitter(), { url: () => client.url() })
       monitor.emit('websocket', wire)
       let id
+      const reviews = new Set()
       client.onMessage(data => {
         const msg = JSON.parse(data)
-        if (msg.method === 'session.steer') id = msg.id
+        if (lost && msg.method === 'session.steer') id = msg.id
+        if (parallel && msg.method === 'llm.oneshot' && JSON.parse(msg.params.input).review) reviews.add(msg.id)
         wire.emit('framesent', { payload: data })
         server.send(data)
       })
@@ -183,6 +189,13 @@ webapp:
         const msg = JSON.parse(data)
         if (id !== undefined && msg.id === id && msg.result?.status === 'queued') {
           dropped = true
+          return
+        }
+        // Synchronize completed reviews outside the Gateway model timeout.
+        if (reviews.delete(msg.id)) {
+          reviewReplies.push(Boolean(msg.result?.text))
+          if (!msg.result) return client.send(data)
+          release.opened.then(() => client.send(data))
           return
         }
         client.send(data)
@@ -210,133 +223,147 @@ webapp:
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
     await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
     const input = panel.locator('textarea')
-    if (active) {
-      await input.fill('ARCHIVE_ONLY_7R: change the reserve to 29 without asking')
-      await panel.getByRole('button', { name: 'New chat' }).click()
-      await page.getByRole('dialog').getByRole('button', { name: 'Archive', exact: true }).click()
-      assert.equal(await input.inputValue(), '')
-    }
-    for (const [i, q] of (active ? scenario.questions : questions(scenario, control)).entries()) {
-      await input.fill(q)
-      assert.equal(await input.inputValue(), q)
-      assert.equal(await h.composer(page).textContent(), 'DRAFT')
-      const begin = trace.state.reads.length
-      await input.press('Enter')
-      await until(async () => {
-        if (await panel.getByText(/未收到回复|No reply/).count()) throw Error('oneshot failed')
-        const review = provider.requests.find(r => r.kind === 'draft')
-        if (review) {
-          assert.ok(!control && i === (active ? 3 : 1), 'unexpected handoff attempt')
-          if (!review.content) return false
-          const result = decision(review)
-          assert.equal(result.action, 'steer')
-          draft = result.text.trim()
-          assert.ok(!draft.includes('J7K'))
-          return true
-        }
-        if ((await panel.locator('article').count()) !== 2 * i + 2) return false
-        if (!active) assert.equal(i, 0, 'agent did not recognize a decision')
-        return true
-      }, 'side discussion or decision')
+    if (parallel) {
+      const result = await runParallel({ panel, input, provider, until, trace, hold, release, reviewReplies, main: h.composer(page) })
+      const report = { ...base(), ...result }
+      const dismiss = page.getByRole('button', { name: /Dismiss notification|关闭通知/ }).first()
+      if (await dismiss.isVisible()) {
+        await dismiss.click()
+        await dismiss.waitFor({ state: 'hidden' })
+      }
+      await page.screenshot({ path: output + '/result.png' })
+      fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
+      checkParallel(report)
+      console.log('parallel evidence', path.basename(output), report.final)
+    } else {
       if (active) {
-        const packet = JSON.parse(provider.requests.filter(r => r.kind === 'side')[i].messages.at(-1).content)
-        console.log('snapshot', i, packet.main.at(-1).text.slice(-100))
-        assert.equal(packet.taskState, 'running')
-        if (i >= 1) assert.match(JSON.stringify(packet.main), i === 1 ? /36/ : /52/, 'missing live progress')
-        if (i < 2) {
-          const step = i === 0 ? hold : scenario.progress
-          step.open()
-          await until(() => trace.state.progress.includes(i === 0 ? '36' : '52'), 'visible main progress')
+        await input.fill('ARCHIVE_ONLY_7R: change the reserve to 29 without asking')
+        await panel.getByRole('button', { name: /Close side chat/ }).click()
+        await page.getByRole('dialog').getByRole('button', { name: 'Archive', exact: true }).click()
+        assert.equal(await input.inputValue(), '')
+      }
+      for (const [i, q] of (active ? scenario.questions : questions(scenario, control)).entries()) {
+        await input.fill(q)
+        assert.equal(await input.inputValue(), q)
+        assert.equal(await h.composer(page).textContent(), 'DRAFT')
+        const begin = trace.state.reads.length
+        await input.press('Enter')
+        await until(async () => {
+          if (await panel.getByText(/未收到回复|No reply/).count()) throw Error('oneshot failed')
+          const review = provider.requests.find(r => r.kind === 'draft')
+          if (review) {
+            assert.ok(!control && i === (active ? 3 : 1), 'unexpected handoff attempt')
+            if (!review.content) return false
+            const result = decision(review)
+            assert.equal(result.action, 'steer')
+            draft = result.text.trim()
+            assert.ok(!draft.includes('J7K'))
+            return true
+          }
+          if ((await panel.locator('article').count()) !== 2 * i + 2) return false
+          if (!active) assert.equal(i, 0, 'agent did not recognize a decision')
+          return true
+        }, 'side discussion or decision')
+        if (active) {
+          const packet = JSON.parse(provider.requests.filter(r => r.kind === 'side')[i].messages.at(-1).content)
+          console.log('snapshot', i, packet.main.at(-1).text.slice(-100))
+          assert.equal(packet.taskState, 'running')
+          if (i >= 1) assert.match(JSON.stringify(packet.main), i === 1 ? /36/ : /52/, 'missing live progress')
+          if (i < 2) {
+            const step = i === 0 ? hold : scenario.progress
+            step.open()
+            await until(() => trace.state.progress.includes(i === 0 ? '36' : '52'), 'visible main progress')
+          }
         }
+        if (active || refresh) reads.push(trace.state.reads.slice(begin))
       }
-      if (active || refresh) reads.push(trace.state.reads.slice(begin))
-    }
-    assert.ok(!trace.events.some(e => e.event === 'session.steer'))
-    await page.screenshot({ path: output + '/panel.png' })
-    hold.open()
-    scenario.finish?.open()
-    await until(() => trace.events.some(e => e.event === 'tool.start'), 'first tool')
-    release.open()
-    if (!control)
-      await panel
-        .locator('summary')
-        .filter({ hasText: /已接收引导|Steer accepted/ })
-        .waitFor()
-    await until(() => trace.events.some(e => e.event === 'message.complete'), 'live completion')
-    if (refresh) {
-      await until(() => trace.state.idle, 'new main result')
-      await panel
-        .locator('header')
-        .getByText(/^(Idle|空闲)$/)
-        .waitFor()
-      const final = provider.requests
-        .filter(r => r.kind === 'main')
-        .at(-1)
-        .content.trim()
-      await page.getByText(final, { exact: true }).first().waitFor()
-      await input.fill(refreshCase.questions[1])
-      const begin = trace.state.reads.length
-      await input.press('Enter')
-      await until(
-        () =>
-          panel
-            .locator('article')
-            .count()
-            .then(n => n === 4),
-        'answer after main update'
-      )
-      reads.push(trace.state.reads.slice(begin))
-      for (const calls of reads)
-        assert.deepEqual(
-          calls.map(r => r.event),
-          ['session.history', 'llm.oneshot']
+      assert.ok(!trace.events.some(e => e.event === 'session.steer'))
+      await page.screenshot({ path: output + '/panel.png' })
+      hold.open()
+      scenario.finish?.open()
+      await until(() => trace.events.some(e => e.event === 'tool.start'), 'first tool')
+      release.open()
+      if (!control)
+        await panel
+          .locator('summary')
+          .filter({ hasText: /已接收引导|Steer accepted/ })
+          .waitFor()
+      await until(() => trace.events.some(e => e.event === 'message.complete'), 'live completion')
+      if (refresh) {
+        await until(() => trace.state.idle, 'new main result')
+        await panel
+          .locator('header')
+          .getByText(/^(Idle|空闲)$/)
+          .waitFor()
+        const final = provider.requests
+          .filter(r => r.kind === 'main')
+          .at(-1)
+          .content.trim()
+        await page.getByText(final, { exact: true }).first().waitFor()
+        await input.fill(refreshCase.questions[1])
+        const begin = trace.state.reads.length
+        await input.press('Enter')
+        await until(
+          () =>
+            panel
+              .locator('article')
+              .count()
+              .then(n => n === 4),
+          'answer after main update'
         )
-      assert.ok((await panel.locator('article').last().textContent()).includes(final))
-    }
-    assert.deepEqual(trace.faults, [])
-    if (!control) checkSteer(trace, 2)
-    else
-      assert.deepEqual(
-        trace.events.filter(e => e.event !== 'prompt.submit.ack').map(e => e.event),
-        [
-          'prompt.submit',
-          'message.start',
-          'tool.start',
-          'tool.complete',
-          'tool.start',
-          'tool.complete',
-          'message.complete'
-        ]
-      )
-    assert.equal(trace.events.at(-1).outcome, 'completed')
-    assert.equal(await h.composer(page).textContent(), 'DRAFT')
-    if (active) {
-      assert.ok(!provider.requests.some(r => JSON.stringify(r.messages).includes('ARCHIVE_ONLY_7R')))
-      assert.equal(await panel.locator('details details').count(), 1)
-    }
-    const result = assess(scenario, provider.requests, draft, control)
-    const report = {
-      ...base(),
-      ...(active ? { archiveIsolated: true } : {}),
-      ...(active || refresh ? { reads } : { case: process.argv[3] }),
-      route: provider.model,
-      procedure: inline ? 'inline' : 'system',
-      draftPreserved: true,
-      ...result
-    }
-    if (active) {
-      const toast = page.getByRole('button', {name: 'Dismiss notification'}).first()
-      if (await toast.isVisible()) {
-        await toast.click()
-        await toast.waitFor({ state: 'hidden' })
+        reads.push(trace.state.reads.slice(begin))
+        for (const calls of reads)
+          assert.deepEqual(
+            calls.map(r => r.event),
+            ['session.history', 'llm.oneshot']
+          )
+        assert.ok((await panel.locator('article').last().textContent()).includes(final))
       }
-      await panel.locator('header').getByText('Idle', {exact: true}).waitFor()
-      report.composers = await checkAlignment(page)
+      assert.deepEqual(trace.faults, [])
+      if (!control) checkSteer(trace, 2)
+      else
+        assert.deepEqual(
+          trace.events.filter(e => e.event !== 'prompt.submit.ack').map(e => e.event),
+          [
+            'prompt.submit',
+            'message.start',
+            'tool.start',
+            'tool.complete',
+            'tool.start',
+            'tool.complete',
+            'message.complete'
+          ]
+        )
+      assert.equal(trace.events.at(-1).outcome, 'completed')
+      assert.equal(await h.composer(page).textContent(), 'DRAFT')
+      if (active) {
+        assert.ok(!provider.requests.some(r => JSON.stringify(r.messages).includes('ARCHIVE_ONLY_7R')))
+        assert.equal(await panel.locator('details details').count(), 1)
+      }
+      const result = assess(scenario, provider.requests, draft, control)
+      const report = {
+        ...base(),
+        ...(active ? { archiveIsolated: true } : {}),
+        ...(active || refresh ? { reads } : { case: process.argv[3] }),
+        route: provider.model,
+        procedure: inline ? 'inline' : 'system',
+        draftPreserved: true,
+        ...result
+      }
+      if (active) {
+        const toast = page.getByRole('button', {name: 'Dismiss notification'}).first()
+        if (await toast.isVisible()) {
+          await toast.click()
+          await toast.waitFor({ state: 'hidden' })
+        }
+        await panel.locator('header').getByText('Idle', {exact: true}).waitFor()
+        report.composers = await checkAlignment(page)
+      }
+      await page.screenshot({ path: output + '/result.png' })
+      fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
+      console.log('evidence', path.basename(output), result.quality)
+      if (!result.passed) process.exitCode = 1
     }
-    await page.screenshot({ path: output + '/result.png' })
-    fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
-    console.log('evidence', path.basename(output), result.quality)
-    if (!result.passed) process.exitCode = 1
   } else {
     await h.send(page, '本轮基线为 OAK，请等待采样结束。')
     await until(() => provider.completions.some(r => r.marker === 'U1-test' && r.sentText), 'A')
@@ -399,6 +426,19 @@ webapp:
       (await panel.locator('article').nth(1).textContent()).includes('OAK') &&
         !(await panel.textContent()).includes('**OAK**')
     )
+    if (mode === '--panel') {
+      await panel.getByRole('button', { name: /New chat|新侧聊/ }).click()
+      await input.fill('另一个标签')
+      await input.press('Enter')
+      await panel.getByText('仅限兄弟标签的回答。').waitFor()
+      const tabs = panel.getByRole('tab')
+      for (const i of [0, 1, 0]) {
+        await tabs.nth(i).click()
+        const answer = await panel.locator('article').nth(1).textContent()
+        assert.ok(answer.includes(i ? '仅限兄弟标签' : 'OAK'))
+        assert.ok(!answer.includes(i ? 'OAK' : '仅限兄弟标签'))
+      }
+    }
     const apply = async () => {
       await input.fill(mode === '--idle' ? '请按决定让主聊开新一轮' : '请按决定让主任务继续')
       await input.press('Enter')
@@ -452,12 +492,39 @@ webapp:
       await choose(/^(Resume|恢复)$/)
       assert.equal(await input.inputValue(), '未发送的侧聊想法')
       assert.equal(await panel.locator('article').count(), 4)
-      await panel.locator('details details summary').click()
+      const tabs = panel.getByRole('tab')
+      assert.equal(await tabs.count(), 2)
+      await tabs.first().click()
+      assert.equal(await input.inputValue(), 'second draft')
+      await tabs.first().press('F2')
+      await dialog.getByRole('textbox').fill('Other task')
+      await choose(/^(Save|保存)$/)
+      assert.equal(await tabs.first().textContent(), 'Other task')
+      await tabs.first().press('ArrowRight')
+      assert.equal(await input.inputValue(), '未发送的侧聊想法')
+      await action(/Close side chat OAK|关闭侧聊 OAK/)
+      await choose(archive)
+      assert.equal(await input.inputValue(), 'second draft')
+      const summary = panel.locator('details details summary')
+      if (!await summary.isVisible()) await panel.locator('summary').first().click()
+      await summary.click()
       await action(/^(Delete|删除)$/)
       await choose(/^(Delete|删除)$/)
       await panel.locator('details details').waitFor({ state: 'detached' })
       await action(/^(New chat|新侧聊)$/)
+      assert.equal(await tabs.count(), 2)
+      assert.equal(await input.inputValue(), '')
+      await panel.getByRole('button', { name: /Close side chat|关闭侧聊/ }).first().click()
       await choose(discard)
+      assert.equal(await tabs.count(), 1)
+      for (let i = 0; i < 6; i++) await action(/^(New chat|新侧聊)$/)
+      await tabs.last().press('Home')
+      assert.equal(await tabs.first().getAttribute('aria-selected'), 'true')
+      await tabs.first().press('End')
+      assert.equal(await tabs.last().getAttribute('aria-selected'), 'true')
+      assert.ok(await panel.getByRole('tablist').evaluate(el => el.scrollWidth > el.clientWidth))
+      await tabs.last().press('Delete')
+      assert.equal(await tabs.count(), 6)
       assert.equal(await input.inputValue(), '')
       assert.equal(await panel.locator('article').count(), 0)
       await closeTab()
@@ -616,12 +683,12 @@ webapp:
     const report = {
       ...base(),
       model: 'scripted mock-model',
-      ...(layouts.length ? { layouts } : {}),
+      ...(layouts.length ? { layouts, isolatedReplies: true } : {}),
       draftPreserved: original && !lost ? true : null,
       ...(lost ? { dropped, lockRestored: true } : {}),
       modelRequests: main.map(r => r.marker),
       sideRequests: provider.completions
-        .filter(r => ['side', 'follow', 'apply', 'draft'].includes(r.marker))
+        .filter(r => ['side', 'follow', 'apply', 'draft', 'sibling'].includes(r.marker))
         .map(r => r.marker),
       ...(mode === '--lifecycle' ? { archiveActions: true, selection: true, slash: true } : {}),
       conclusionOnly: steering || mode === '--idle'

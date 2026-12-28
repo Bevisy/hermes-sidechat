@@ -193,7 +193,7 @@ export async function liveProvider(hold, c, release) {
       if (fault || requests.length >= 9 || !JSON.stringify(messages).includes(c.main))
         throw Error('unrecognized request')
       if (side && body.tools?.length) throw Error('side tools')
-      const row = { kind, messages }
+      const row = { kind, messages, started: performance.now() }
       requests.push(row)
       const query = {
         model: config.model,
@@ -209,7 +209,7 @@ export async function liveProvider(hold, c, release) {
       const response = await fetch(config.url.replace(/\/$/, '') + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(70000),
+        signal: AbortSignal.timeout(120000),
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.key, 'User-Agent': config.ua },
         body: JSON.stringify(query)
       })
@@ -217,6 +217,7 @@ export async function liveProvider(hold, c, release) {
       const data = await response.json()
       const choice = data.choices[0],
         msg = choice.message
+      row.finished = performance.now()
       row.model = data.model
       row.content = msg.content ?? ''
       row.finish = choice.finish_reason
@@ -244,7 +245,7 @@ export async function liveProvider(hold, c, release) {
         }
         await hold.opened
       }
-      if (kind === 'draft') await release.opened
+      if (kind === 'draft' && release) await release.opened
       if (!body.stream) {
         res.setHeader('content-type', 'application/json')
         return res.end(JSON.stringify(data))

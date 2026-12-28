@@ -2,6 +2,10 @@
 
 Use Hermes 1.1.1 or later with the Portal layout, a connected session and a configured chat model. The plugin uses the Desktop SDK and the canonical Gateway session protocol. A terminal-only session has no side panel. No extra Python or JavaScript packages are needed to run it.
 
+## Upgrading from 0.2
+
+Save any important drafts before upgrading. The first write converts each existing side conversation into a tab and keeps its archives. Older versions cannot read the new tab list. After reloading Desktop, open Side Chat and check for the **+** beside the tab titles.
+
 ## Install from GitHub
 
 Review the [source](../desktop/plugin.js) and the [permission disclosure](../README.md#data-and-permissions) first. Run these commands in the profile you use for Hermes.

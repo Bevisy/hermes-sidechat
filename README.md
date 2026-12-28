@@ -29,13 +29,17 @@ The main chat sees a message prefixed with `[Side Chat]`. Expand **Steer accepte
 - In the main composer, select draft text and choose **Ask Side Chat** from its context menu.
 - With the plugin enabled in Portal, submit `/side` to open the panel or `/side your question` to prepare a side draft. Review it and press Enter in Side Chat. The host may leave the command in the main composer after cancelling submission. Clear it before resuming normal typing. The command requires an enabled plugin and a connected session. It does not transfer attachments.
 
+### Work in parallel
+
+Press **+** to open another Side Chat on the same main task. Each tab keeps its own questions, selected text, drafts and receipts. Ask about one part of a task in each tab. An ellipsis marks a busy tab and a dot marks an unread reply. You can switch tabs while replies are pending. With a tab focused, use the arrow keys, Home or End to switch. Double-click a title or press F2 to rename it.
+
+Every tab can steer when you ask. Only the final deliveries wait for one another. Changes sent to the main chat can appear in the main context read by any tab. If two changes conflict, the main agent must resolve them. Check its next action. If a receipt is lost, all tabs on that main chat block further delivery to prevent duplicates.
+
 ### Close, resume or start over
 
-Choose **New chat** to start over in the same panel, or close the **Side Chat** tab. For each nonempty discussion, choose **Archive**, **Discard** or **Cancel**. Closing an empty panel is silent. After archiving or discarding, opening Side Chat on the same main task starts with an empty conversation.
+Click **×**, middle-click a side tab or press Delete on a focused tab. Choose **Archive**, **Discard** or **Cancel** for a nonempty discussion. Closing the last tab leaves a blank conversation. Closing the outer **Side Chat** panel asks about each nonempty discussion. Collapse the sidebar to keep them open.
 
-Expand **Archives** to read, rename, resume or delete a discussion. Resuming saves the current discussion first. Each main chat has ten local archive slots. If they are full, delete an old entry before archiving another. The plugin never evicts an old discussion to free up a slot.
-
-Collapse the sidebar or switch tabs to keep discussing later. Reloading the plugin also preserves work in progress. Closing the tab ends the discussions opened in that panel. A prompt already delivered to the main agent cannot be recalled.
+Expand **Archives** to read, rename, resume or delete a discussion. Resume opens the saved discussion as a separate tab. Each main chat has ten local archive slots. If they are full, delete an old entry before archiving another. Reloading preserves open tabs and drafts. Closing a conversation cannot recall an amendment already sent.
 
 ## Data and permissions
 

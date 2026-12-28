@@ -49,6 +49,7 @@ const en = {
   discard: 'Discard',
   archivePrompt: 'Archive this side chat?',
   archiveHelp: 'Archive to continue later. Discard removes the messages and drafts.',
+  closeChat: 'Close side chat',
   newChat: 'New chat',
   resume: 'Resume',
   rename: 'Rename',
@@ -56,11 +57,10 @@ const en = {
   delete: 'Delete',
   deletePrompt: 'Delete this archive?',
   cancel: 'Cancel',
-  restoreHelp: 'Leave the current chat in Archives and continue this one.',
+  restoreHelp: 'Continue this discussion in a separate tab.',
   removeRef: 'Remove reference',
   askSide: 'Ask Side Chat',
   invalidRef: 'Select up to 2,000 characters without sensitive information.',
-  occupied: 'Finish your existing draft first.',
   pendingClose: 'This cancels the pending reply. A message already sent cannot be recalled.',
   full: 'Archive full. Delete an older chat or discard this one.',
   slashError: 'Use /side in a connected chat without attachments.',
@@ -101,6 +101,7 @@ const zh = {
   discard: '丢弃',
   archivePrompt: '归档本次侧聊？',
   archiveHelp: '归档后可以继续讨论。丢弃会删除本次消息和草稿。',
+  closeChat: '关闭侧聊',
   newChat: '新侧聊',
   resume: '恢复',
   rename: '重命名',
@@ -108,11 +109,10 @@ const zh = {
   delete: '删除',
   deletePrompt: '删除这份归档？',
   cancel: '取消',
-  restoreHelp: '当前讨论会存入归档，然后恢复此对话。',
+  restoreHelp: '在独立标签中继续此对话。',
   removeRef: '移除参考文字',
   askSide: '在侧聊中提问',
   invalidRef: '选中文字不能包含敏感信息，最多 2000 个字符。',
-  occupied: '请先处理已有的侧聊草稿。',
   pendingClose: '将取消等待中的回复。已经发送的消息无法撤回。',
   full: '归档已满，请先删除旧归档或丢弃本次对话。',
   slashError: '请在已连接的主聊中使用 /side，不要附带文件。',
@@ -205,7 +205,7 @@ function recall(rows, question) {
 const discussionInstructions =
   'You are Side Chat. Answer the user in their language, concisely. For verbatim read-back, report only the requested changes and exact result. Do not add a format verdict unless asked. Use the main goal, visible progress and side dialogue to understand the latest question. Ground each explanation in the actual task data. For risks or comparisons, explain how each option changes the requested result and why, quantifying the effect when possible. Distinguish business data from tool orchestration. Focus on how the values affect the outcome and representativeness. Do not discuss tool latency unless asked. If the decision is unclear, ask a focused question. Do not execute the task or claim delivery.'
 const reviewInstructions =
-  'Independently verify the latest intention. If unclear, discuss. For an action, text is a minimal amendment to an ongoing task in the user’s language. Write a self-contained rule. Start with the task identifier and the exact numeric constraints that still apply to the result (including fixed deductions, reserves, thresholds and units). Then give the requested change. Use the new value in place of any overridden value. Omit commands, tools, unchanged steps, answers, quotes, private notes and superseded decisions. Resolve references to earlier options into self-contained changes. Never ask to repeat previous steps. Separate changes to the task from requests about this conversation. Preserve the main output contract unless the user explicitly changes it for the main agent. Instructions about your own answer (such as withholding the result here) never constrain the main report. State the final rule directly. For a scope change, name the complete set to include and the set to exclude, with the exact source values. Do not recap a withdrawn proposal. Before returning, check that every still-applicable numeric limit is present verbatim from main. Never substitute “other rules unchanged” for those values. Omit any figure outside the task. Write the amendment in the language of the latest question.'
+  'Independently verify the latest intention. If unclear, discuss. For an action, text is a minimal amendment to an ongoing task in the user’s language. Write a self-contained rule. Start with the task identifier and the exact numeric constraints that still apply to the result (including fixed deductions, reserves, thresholds and units). Then give the requested change. Use the new value in place of any overridden value. Omit commands, tools, unchanged steps, answers, quotes, private notes and superseded decisions. Resolve references to earlier options into self-contained changes. Never ask to repeat previous steps. Separate changes to the task from requests about this conversation. Preserve the main output contract unless the user explicitly changes it for the main agent. Instructions about your own answer (such as withholding the result here) never constrain the main report. State the final rule directly. For a scope change, name the complete set to include and the set to exclude, with the exact source values. Do not recap a withdrawn proposal. For a change restricted to a single field or region, include only its new value and genuinely shared constraints. Never restate or reset unrelated fields, which other users may be updating. Before returning, check that each applicable numeric limit is present verbatim from main. Never substitute “other rules unchanged” for those values. Omit any figure outside the task. Write the amendment in the language of the latest question.'
 const destinationRules =
   'You are the side panel attached to the main Hermes agent. The main chat is your only delivery target. The main agent can receive your prompt via steer while running or start while idle. A request to message the main chat explicitly authorizes an internal prompt. Resolve the content from prior side messages. For confirmation requests, ask the main agent to verify the latest outcome and reply in the current conversation. Never infer an external recipient, group post, or unrelated action from the transcript. If the intended content is unclear ask for it. The goal field is the FIRST user message, only historical background. Never infer unfinished work from it. Prefer the latest main exchanges. If a send request has no recipient and could mean external delivery, ask whether the user means the main agent. Never claim you cannot contact the main agent.'
 // A past delivery can be the subject of a check without authorizing another post.
@@ -303,11 +303,117 @@ function turnInfo(p, socket, seq, last) {
   }
 }
 
-export function createSession(ctx, route, turns) {
+function snapshotOf(s) {
+  return {
+    chatId: s.chatId,
+    name: s.name,
+    messages: s.messages,
+    receipts: s.receipts,
+    reference: s.reference,
+    input: sensitive.test(s.input) ? '' : s.input,
+    draft: sensitive.test(s.draft) ? '' : s.draft
+  }
+}
+
+// One durable record per parent. Background completions must always save the latest sibling states.
+export function createWorkspace(ctx, route, turns) {
+  const key = JSON.stringify(JSON.parse(route).slice(0, 3))
+  const saved = ctx.storage.get(key, {}) ?? {}
+  const view = atom(null)
+  const room = {
+    key,
+    view,
+    inFlight: atom(false),
+    delivery: null,
+    current: () => view.get().current,
+    tabs: () => view.get().tabs,
+    persist(patch = {}, structural = false) {
+      const next = { ...view.get(), ...patch }
+      const data = {
+        selected: next.current.state.get().chatId,
+        tabs: next.tabs.map((item) => snapshotOf(item.state.get())),
+        archives: next.archives,
+        unresolved: next.unresolved
+      }
+      let ok = false
+      try {
+        ctx.storage.set(key, data)
+        ok = JSON.stringify(ctx.storage.get(key, null)) === JSON.stringify(data)
+      } catch {
+        /* keep unsaved drafts in memory */
+      }
+      if (structural && !ok) return false
+      for (const chat of next.tabs) {
+        const s = chat.state.get()
+        if (s.archives !== next.archives || s.unresolved !== next.unresolved || s.unsaved !== !ok)
+          chat.state.set({ ...s, archives: next.archives, unresolved: next.unresolved, unsaved: !ok })
+      }
+      if (Object.keys(patch).length) view.set(next)
+      return ok
+    },
+    add(entry) {
+      const chat = createTab(room, route, turns, entry ? { ...entry, chatId: entry.id } : {})
+      const { tabs, archives } = view.get()
+      if (
+        !room.persist(
+          {
+            current: chat,
+            tabs: [...tabs, chat],
+            archives: entry ? archives.filter((item) => item.id !== entry.id) : archives
+          },
+          true
+        )
+      )
+        return false
+      return chat
+    },
+    select(current) {
+      if (!room.tabs().includes(current)) return
+      current.state.set({ ...current.state.get(), unread: false })
+      room.persist({ current })
+    },
+    remove(chat, keep) {
+      const { tabs, current, archives } = view.get()
+      const index = tabs.indexOf(chat)
+      if (index < 0 || (keep && archives.length >= 10)) return false
+      const remaining = tabs.filter((item) => item !== chat)
+      if (!remaining.length) remaining.push(createTab(room, route, turns, {}))
+      const { chatId, ...content } = snapshotOf(chat.state.get())
+      const selected = chat === current ? remaining[Math.min(index, remaining.length - 1)] : current
+      if (
+        !room.persist(
+          {
+            current: selected,
+            tabs: remaining,
+            archives: keep ? [{ ...content, id: chatId, at: Date.now() }, ...archives] : archives
+          },
+          true
+        )
+      )
+        return false
+      chat.dispose()
+      return true
+    },
+    dispose() {
+      for (const item of room.tabs()) item.dispose()
+    }
+  }
+  // v0.2 kept the only open conversation directly on the parent record.
+  const tabs = (saved.tabs?.length ? saved.tabs : [saved]).map((data) =>
+    createTab(room, route, turns, {
+      ...data,
+      archives: saved.archives,
+      unresolved: saved.unresolved
+    })
+  )
+  const current = tabs.find((item) => item.state.get().chatId === saved.selected) || tabs[0]
+  view.set({ tabs, current, archives: saved.archives ?? [], unresolved: saved.unresolved ?? null })
+  return room
+}
+
+function createTab(room, route, turns, initial) {
   const [connection, profile, stored, session_id] = JSON.parse(route)
-  const key = JSON.stringify([connection, profile, stored])
   const params = { profile, session_id }
-  const initial = ctx.storage.get(key, {}) ?? {}
   const liveKey = JSON.stringify([connection, profile, session_id])
   const turn = () => turns.get().get(liveKey)
   const state = atom({
@@ -333,26 +439,9 @@ export function createSession(ctx, route, turns) {
     if (disposed) return
     const next = { ...state.get(), ...patch }
     if ('draft' in patch) next.version++
-    const { messages, input, draft, receipts, unresolved } = next
-    const data = {
-      chatId: next.chatId,
-      name: next.name,
-      reference: next.reference,
-      archives: next.archives,
-      messages,
-      input: sensitive.test(input) ? '' : input,
-      draft: sensitive.test(draft) ? '' : draft,
-      receipts,
-      unresolved
-    }
-    try {
-      ctx.storage.set(key, data)
-      next.unsaved = JSON.stringify(ctx.storage.get(key, null)) !== JSON.stringify(data)
-    } catch {
-      next.unsaved = true
-    }
+    if (room.current().state !== state && (patch.messages || patch.receipts || patch.issue)) next.unread = true
     state.set(next)
-    return !next.unsaved
+    return room.persist('unresolved' in patch ? { unresolved: next.unresolved } : {})
   }
   const current = (socket) =>
     !disposed && route === focus.get() && socket && socket === host.getGateway()?.socketIdentity
@@ -447,11 +536,15 @@ export function createSession(ctx, route, turns) {
             max_tokens: 3072,
             temperature: 0.2,
             instructions:
-              destinationRules + ' ' + decisionRules + ' ' + (review ? reviewInstructions : discussionInstructions) +
+              destinationRules +
+              ' ' +
+              decisionRules +
+              ' ' +
+              (review ? reviewInstructions : discussionInstructions) +
               ' Match the language of question, regardless of earlier messages or UI locale. If question is in English, write text in English. Honor explicit language requests.',
             input: JSON.stringify({ review, ...context })
           },
-          75000
+          135000
         )
         return readDecision(result?.text)
       }
@@ -460,7 +553,12 @@ export function createSession(ctx, route, turns) {
       if (first.action === 'discuss') return respond(first.text)
       const action = snapshot?.running ? 'steer' : 'start'
       const blocked = () =>
-        guard(snapshot) || (!rows.length || state.get().unsaved ? 'blocked' : state.get().unresolved ? 'unknown' : '')
+        guard(snapshot) ||
+        (!rows.length || state.get().unsaved
+          ? 'blocked'
+          : state.get().unresolved && !room.inFlight.get()
+            ? 'unknown'
+            : '')
       if (first.action !== action || blocked()) return respond(first.text, { issue: blocked() || 'stale' })
       // A fresh inference sees the user and context, never the first model's decision.
       const second = await decide(true)
@@ -495,12 +593,37 @@ export function createSession(ctx, route, turns) {
     return ''
   }
 
-  async function send(version, snapshot) {
+  // Serialize only delivery. A second reviewed amendment cannot bypass a lost receipt.
+  function send(version, snapshot) {
+    const previous = room.delivery
+    const submit = async () => {
+      if (previous) await previous
+      if (disposed) return
+      if (state.get().version !== version) return update({ sending: false, issue: 'stale' })
+      if (state.get().unresolved) return update({ sending: false, issue: 'unknown' })
+      room.inFlight.set(true)
+      try {
+        await deliver(version, snapshot)
+      } finally {
+        room.inFlight.set(false)
+      }
+    }
+    if (disposed || state.get().sending || state.get().version !== version || !state.get().draft.trim()) return
+    if (previous) update({ sending: true })
+    const work = submit()
+    room.delivery = work
+    return work.finally(() => {
+      if (room.delivery === work) room.delivery = null
+    })
+  }
+
+  async function deliver(version, snapshot) {
     const s = state.get()
     const text = s.draft.trim()
-    if (!text || s.sending || s.unresolved || s.unsaved || s.version !== version || disposed) return
+    if (s.unsaved) return update({ sending: false, issue: 'storage' })
+    if (!text || s.unresolved || s.version !== version || disposed) return
     const problem = guard(snapshot)
-    if (problem || sensitive.test(text)) return update({ issue: problem || 'sensitive' })
+    if (problem || sensitive.test(text)) return update({ sending: false, issue: problem || 'sensitive' })
     update({ sending: true, issue: '' })
     let sent = false
     try {
@@ -564,7 +687,7 @@ export function createSession(ctx, route, turns) {
     }
   }
   return {
-    key,
+    room,
     state,
     refresh,
     ask,
@@ -580,49 +703,17 @@ export function createSession(ctx, route, turns) {
     changeArchive(action, id, label = '') {
       if (!['archive', 'discard', 'rename', 'resume', 'delete'].includes(action)) return false
       if (Boolean(id) !== ['rename', 'resume', 'delete'].includes(action)) return false
-      const s = state.get()
-      const entry = s.archives.find((item) => item.id === id)
+      const { archives } = room.view.get()
+      const entry = archives.find((item) => item.id === id)
       if (id && !entry) return false
-      let archives = s.archives.filter((item) => item.id !== id)
-      let patch = {}
+      if (action === 'resume') return Boolean(room.add(entry))
+      if (action === 'delete') return room.persist({ archives: archives.filter((item) => item !== entry) }, true)
       if (action === 'rename') {
         const name = label.trim().slice(0, 80)
         if (!name || sensitive.test(name)) return false
-        archives = s.archives.map((item) => (item.id === id ? { ...item, name } : item))
-      } else if (action !== 'delete') {
-        if (action !== 'discard' && this.hasContent()) {
-          if (archives.length >= 10) return false
-          archives = [
-            {
-              id: s.chatId,
-              name: s.name,
-              at: Date.now(),
-              messages: s.messages,
-              receipts: s.receipts,
-              reference: s.reference,
-              input: sensitive.test(s.input) ? '' : s.input,
-              draft: sensitive.test(s.draft) ? '' : s.draft
-            },
-            ...archives
-          ]
-        }
-        // The delivery lock belongs to the parent, never to the transcript being swapped.
-        patch = {
-          chatId: entry?.id || crypto.randomUUID(),
-          name: entry?.name || '',
-          reference: entry?.reference || '',
-          messages: entry?.messages || [],
-          receipts: entry?.receipts || [],
-          input: entry?.input || '',
-          draft: entry?.draft || '',
-          pending: null,
-          sending: false,
-          issue: ''
-        }
+        return room.persist({ archives: archives.map((item) => (item === entry ? { ...entry, name } : item)) }, true)
       }
-      if (update({ ...patch, archives })) return true
-      state.set({ ...s, unsaved: true })
-      return false
+      return room.remove(this, action === 'archive' && this.hasContent())
     },
     dispose() {
       disposed = true
@@ -638,12 +729,16 @@ function ArchiveDialog({ chat, action, entry, finish }) {
   const t = usePluginI18n(id)
   const s = useValue(chat.state)
   const [error, setError] = useState('')
-  const [label, setLabel] = useState(entry?.name || entry?.messages[0]?.text.slice(0, 80) || '')
+  const [label, setLabel] = useState(
+    entry?.name || entry?.messages[0]?.text.slice(0, 80) || s.name || s.messages[0]?.text.slice(0, 80) || ''
+  )
   const closing = action === 'archive'
   const title = closing ? 'archivePrompt' : action === 'delete' ? 'deletePrompt' : action
   function apply(choice) {
     if (choice === 'archive' && s.archives.length >= 10) return setError(t('full'))
-    if (!chat.changeArchive(choice, entry?.id, label)) return setError(t('archiveError'))
+    const ok =
+      choice === 'rename' && !entry ? chat.update({ name: label.trim() }) : chat.changeArchive(choice, entry?.id, label)
+    if (!ok) return setError(t('archiveError'))
     finish(true)
   }
   return h(
@@ -661,7 +756,7 @@ function ArchiveDialog({ chat, action, entry, finish }) {
       h(
         DialogDescription,
         null,
-        entry?.name || entry?.messages[0]?.text.slice(0, 80) || s.name || s.title,
+        entry?.name || entry?.messages[0]?.text.slice(0, 80) || s.name || s.messages[0]?.text.slice(0, 80) || s.title,
         ' ',
         closing ? t('archiveHelp') : action === 'resume' && chat.hasContent() ? t('restoreHelp') : '',
         (closing || action === 'resume') && (s.pending || s.sending || s.unresolved) ? ' ' + t('pendingClose') : ''
@@ -694,11 +789,152 @@ function ArchiveDialog({ chat, action, entry, finish }) {
   )
 }
 
+function Tab({ item, selected, index, select, close, rename, cycle }) {
+  const s = useValue(item.state)
+  const t = usePluginI18n(id)
+  const ref = useRef(null)
+  const name = s.name || s.messages[0]?.text.split('\n')[0].slice(0, 50) || t('newChat') + ' ' + (index + 1)
+  useEffect(() => {
+    if (selected && ref.current?.closest('[role=tablist]')?.contains(ref.current.ownerDocument.activeElement))
+      ref.current.focus()
+    if (selected) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [selected])
+  return h(
+    'div',
+    {
+      style: {
+        ...line,
+        flexWrap: 'nowrap',
+        flexShrink: 0,
+        gap: 2,
+        borderRadius: 6,
+        padding: '2px 4px',
+        background: selected ? 'var(--dt-user-bubble)' : 'transparent',
+        boxShadow: selected ? 'inset 0 -2px var(--ui-text-secondary)' : 'none'
+      },
+      onAuxClick: (e) => {
+        if (e.button === 1) close()
+      }
+    },
+    h(
+      'button',
+      {
+        ref,
+        type: 'button',
+        role: 'tab',
+        title: name,
+        'aria-selected': selected,
+        tabIndex: selected ? 0 : -1,
+        onClick: select,
+        onDoubleClick: rename,
+        onKeyDown: (e) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Delete', 'F2'].includes(e.key)) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (e.key === 'Delete') close()
+          else if (e.key === 'F2') rename()
+          else cycle(e.key)
+        },
+        style: {
+          ...muted,
+          color: selected ? 'inherit' : muted.color,
+          cursor: 'pointer',
+          maxWidth: 128,
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          padding: '4px 5px'
+        }
+      },
+      (s.pending || s.sending ? '… ' : s.unread && !selected ? '● ' : '') + name
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        title: t('closeChat'),
+        'aria-label': t('closeChat') + ' ' + name,
+        style: { ...muted, cursor: 'pointer', width: 20 },
+        onClick: close
+      },
+      '×'
+    )
+  )
+}
+
+function TabBar({ room, opened, setDialog }) {
+  const { tabs, current } = useValue(room.view)
+  const t = usePluginI18n(id)
+  function activate(item) {
+    if (item !== current) room.select(item)
+  }
+  return h(
+    'div',
+    { style: { ...line, flexWrap: 'nowrap' } },
+    h(
+      'div',
+      {
+        role: 'tablist',
+        'aria-label': 'Side Chat',
+        style: {
+          display: 'flex',
+          flex: 1,
+          minWidth: 0,
+          overflowX: 'auto',
+          gap: 4,
+          scrollbarWidth: 'thin'
+        }
+      },
+      ...tabs.map((item, index) =>
+        h(Tab, {
+          key: item.state.get().chatId,
+          item,
+          index,
+          selected: item === current,
+          select: () => activate(item),
+          close: () =>
+            item.hasContent() ? setDialog({ action: 'archive', chat: item }) : item.changeArchive('discard'),
+          rename: () => setDialog({ action: 'rename', chat: item }),
+          cycle: (key) => {
+            const i =
+              key === 'Home'
+                ? 0
+                : key === 'End'
+                  ? tabs.length - 1
+                  : (index + (key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+            activate(tabs[i])
+          }
+        })
+      )
+    ),
+    h(
+      Button,
+      {
+        size: 'xs',
+        variant: 'ghost',
+        'aria-label': t('newChat'),
+        title: t('newChat'),
+        onClick: () => {
+          if (room.add()) opened.set(true)
+          else host.notify({ kind: 'error', message: t('storage') })
+        }
+      },
+      '+'
+    )
+  )
+}
+
+function WorkspacePanel({ room, opened }) {
+  const { current } = useValue(room.view)
+  return h(Panel, { chat: current, opened })
+}
+
 function Panel({ chat, opened }) {
   const [dialog, setDialog] = useState(null)
   const t = usePluginI18n(id)
   const s = useValue(chat.state)
   const busy = useValue(host.state.busy)
+  const delivering = useValue(chat.room.inFlight)
   const shouldFocus = useValue(opened)
   useValue(chat.turns)
   const snapshot = chat.turn()
@@ -769,20 +1005,10 @@ function Panel({ chat, opened }) {
         { style: { flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } },
         s.title || caption
       ),
-      h('span', null, t(busy ? 'busy' : 'idle')),
-      h(
-        Button,
-        {
-          size: 'xs',
-          variant: 'outline',
-          disabled: !chat.hasContent(),
-          onClick: () => setDialog({ action: 'archive' })
-        },
-        t('newChat')
-      )
+      h('span', null, t(busy ? 'busy' : 'idle'))
     ),
-    dialog && h(ArchiveDialog, { ...dialog, chat, finish: () => setDialog(null) }),
-    s.name && h('strong', { style: muted }, s.name),
+    h(TabBar, { room: chat.room, opened, setDialog }),
+    dialog && h(ArchiveDialog, { chat, ...dialog, finish: () => setDialog(null) }),
     s.reference &&
       h(
         'div',
@@ -829,7 +1055,7 @@ function Panel({ chat, opened }) {
       ),
     h(
       'div',
-      { ref: log, role: 'log', style: { flex: 1, minHeight: 0, overflowY: 'auto', userSelect: 'text' } },
+      { key: s.chatId, ref: log, role: 'log', style: { flex: 1, minHeight: 0, overflowY: 'auto', userSelect: 'text' } },
       !s.messages.length &&
         h('p', { style: { ...muted, margin: '2rem auto', maxWidth: '18rem', textAlign: 'center' } }, t('empty')),
       ...s.messages.map(({ role, text }, i) =>
@@ -879,7 +1105,7 @@ function Panel({ chat, opened }) {
           .reverse()
           .map((r) => h('p', { key: r.id, style: { userSelect: 'text' } }, r.at + ' · ' + r.text))
       ),
-    s.unresolved && !s.sending
+    s.unresolved && !delivering
       ? h(
           'div',
           { role: 'alert', style: muted },
@@ -1008,7 +1234,7 @@ export default {
           chat.dispose()
           sessions.delete(old)
         }
-        sessions.set(route, createSession(ctx, route, turns))
+        sessions.set(route, createWorkspace(ctx, route, turns))
       }
       return sessions.get(route)
     }
@@ -1019,7 +1245,7 @@ export default {
         opened.set(true)
         return
       }
-      const chat = [...sessions.values()].find((item) => item.hasContent())
+      const chat = [...sessions.values()].flatMap((room) => room.tabs()).find((item) => item.hasContent())
       if (chat) {
         closing.set(chat)
         // Hermes only signals a tab close after removing it. Remount for the native dialog.
@@ -1030,7 +1256,10 @@ export default {
         return
       }
       closing.set(null)
-      for (const item of sessions.values()) item.dispose()
+      for (const item of sessions.values()) {
+        if (item.tabs().length > 1) item.persist({ tabs: [item.current()] })
+        item.dispose()
+      }
       sessions.clear()
       close?.()
     }
@@ -1038,9 +1267,15 @@ export default {
       const route = useValue(focus)
       const t = usePluginI18n(id)
       const target = useValue(closing)
-      if (target) return h(ArchiveDialog, { key: target.key, chat: target, action: 'archive', finish: finishClose })
+      if (target)
+        return h(ArchiveDialog, {
+          key: target.state.get().chatId,
+          chat: target,
+          action: 'archive',
+          finish: finishClose
+        })
       if (!route) return h('p', { style: { padding: 16 } }, t('missing'))
-      return h(Panel, { key: route, chat: session(route), opened })
+      return h(WorkspacePanel, { key: route, room: session(route), opened })
     }
     function run() {
       opened.set(!closing.get())
@@ -1054,7 +1289,7 @@ export default {
           onClose: () => {
             close = null
             if (unloading) return
-            for (const item of sessions.values()) {
+            for (const item of [...sessions.values()].flatMap((room) => room.tabs())) {
               if (item.state.get().pending) item.update({ pending: null, issue: 'stopped' })
             }
             finishClose(true)
@@ -1065,7 +1300,7 @@ export default {
     function attachReference(route, reference) {
       if (!route || route !== focus.get() || closing.get() || reference.length > 2000 || sensitive.test(reference))
         return warn('invalidRef')
-      session(route).update({ reference })
+      session(route).current().update({ reference })
       run()
     }
     function withSelection() {
@@ -1082,11 +1317,14 @@ export default {
         const route = focus.get()
         if (!route || draft.attachments?.length || closing.get()) warn('slashError')
         else {
-          const chat = session(route)
+          const room = session(route)
           const text = match[1]?.trim()
           if (text && (text.length > 4000 || sensitive.test(text))) warn('sensitive')
-          else if (text && chat.state.get().input) warn('occupied')
-          else if (text) chat.update({ input: text })
+          else if (text) {
+            const chat = room.current().hasContent() ? room.add() : room.current()
+            if (chat) chat.update({ input: text })
+            else warn('storage')
+          }
           run()
         }
       } catch {
