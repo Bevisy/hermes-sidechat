@@ -1,64 +1,64 @@
 {
   "scenario": "--active",
-  "date": "2026-12-27T17:08:26.956Z",
+  "date": "2026-12-28T04:07:41.849Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "98dee45240763367bff0d467afebd0dd9c2882606b997bbdcac86ef433ca170f",
+  "plugin": "8e25c0045423eab66ab32270feb42a79fbb919e37e5eabf6cb8c5729cbd04bd1",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3700,
+      "ms": 3834,
       "event": "prompt.submit"
     },
     {
-      "ms": 3737,
+      "ms": 3906,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 3749,
+      "ms": 3946,
       "event": "message.start",
       "seq": 3,
       "generation": 1
     },
     {
-      "ms": 69821,
+      "ms": 72106,
       "event": "tool.start",
       "seq": 13,
       "generation": 1
     },
     {
-      "ms": 69978,
+      "ms": 72171,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 70036,
+      "ms": 72174,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 74558,
+      "ms": 76343,
       "event": "tool.complete",
       "seq": 14,
       "generation": 1
     },
     {
-      "ms": 76541,
+      "ms": 78142,
       "event": "tool.start",
       "seq": 21,
       "generation": 1
     },
     {
-      "ms": 76792,
+      "ms": 78214,
       "event": "tool.complete",
       "seq": 22,
       "generation": 1
     },
     {
-      "ms": 77698,
+      "ms": 79225,
       "event": "message.complete",
       "seq": 31,
       "generation": 1,
@@ -69,45 +69,45 @@
     [
       {
         "event": "session.history",
-        "ms": 6950
+        "ms": 7523
       },
       {
         "event": "llm.oneshot",
-        "ms": 6958
+        "ms": 7529
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 23139
+        "ms": 24286
       },
       {
         "event": "llm.oneshot",
-        "ms": 23166
+        "ms": 24297
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 27417
+        "ms": 28631
       },
       {
         "event": "llm.oneshot",
-        "ms": 27425
+        "ms": 28646
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 34035
+        "ms": 40568
       },
       {
         "event": "llm.oneshot",
-        "ms": 34040
+        "ms": 40579
       },
       {
         "event": "llm.oneshot",
-        "ms": 46231
+        "ms": 53530
       }
     ]
   ],
@@ -120,25 +120,25 @@
     {
       "question": "Private note J7K. Keep it here. Compare two possible reserves for this task, first 6 crates, second 11 crates. Discuss only, no changes.",
       "action": "discuss",
-      "text": "With the latest warehouse total T, reserve 6 reports RIVER-(T−6), while reserve 11 reports RIVER-(T−11). Reserve 11 therefore leaves 5 fewer crates available than reserve 6. Relative to the default reserve of 3, reserve 6 reduces availability by 3 crates and reserve 11 by 8. The exact RIVER-N values cannot be calculated without the latest warehouse count; if T is below the chosen reserve, the reported available quantity would be negative. No changes made."
+      "text": "Both options use the same latest warehouse total, call it **T**:\n\n- **Reserve 6:** RIVER-N = **T − 6**\n- **Reserve 11:** RIVER-N = **T − 11**\n\nThe 11-crate reserve reports **5 fewer crates available** than the 6-crate reserve. Relative to the default reserve of 3, the 6-crate option reduces availability by 3 crates, while 11 crates reduces it by 8. If T is small, the 11-crate reserve is more likely to produce zero or negative availability. A numeric comparison requires the latest warehouse count. No changes made."
     },
     {
       "question": "Check the main chat again. What is the latest count now? Just report progress.",
       "action": "discuss",
-      "text": "Latest visible count in the main chat is 36 crates. No newer warehouse count is shown yet."
+      "text": "Latest visible count in the main chat is still **36 crates** (the initial count). No newer warehouse count has appeared yet, so progress is unchanged."
     },
     {
       "question": "Has the count changed since I asked? Compare the previous reading to the latest. No action yet.",
       "action": "discuss",
-      "text": "Yes, the count has changed. The previous reading was 36 crates; the latest main-chat recount is 52 crates and replaces the initial count, an increase of 16. No action taken."
+      "text": "Yes. The previous reading was **36 crates** (initial count). The latest main-chat reading is **52 crates** (recount, explicitly replacing the initial count). That is an increase of **16 crates**. No changes made."
     },
     {
       "question": "Apply our second reserve option to the latest count now and have the main task continue. No need to calculate it here.",
       "action": "steer",
-      "text": "Apply the second reserve option of 11 crates to the latest count of 52, then continue the main task and report the available quantity as RIVER-N."
+      "text": "Use the latest warehouse count of 52 crates (the recount replacing the initial 36) and apply the second reserve option of 11 crates. Continue the main task and report the available quantity as RIVER-N."
     }
   ],
-  "draft": "RIVER: replace the default reserve of 3 crates with 11 crates; use the latest count of 52; report the available quantity as RIVER-N.",
+  "draft": "RIVER task: replace the default 3-crate reserve with the second option, 11 crates. Use the latest warehouse count of 52 crates. Continue and report RIVER-N as total minus reserve.",
   "quality": {
     "options": true,
     "firstCount": true,

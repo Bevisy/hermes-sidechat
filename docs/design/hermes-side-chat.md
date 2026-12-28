@@ -6,6 +6,8 @@ A user can ask how a running task is going, compare alternatives, and decide lat
 
 The panel follows the focused connection, profile, stored conversation and live session. Drafts, messages and receipts belong to the first three. Delivery also requires the same live session, socket and execution state.
 
+If Side Chat was enabled after opening a conversation, the initial status event may already have passed. On the first question without a current socket snapshot, the plugin requests `session.resume` with `omit_messages`. It checks the session identity and queue before delivery. A newer live event takes precedence.
+
 Every side question requests `session.history`. During a turn Hermes can display progress before that history contains it. Side Chat also observes `message.delta` and `message.interim` on the same execution. The latest segment is kept in memory. Contiguous UTF-16 offsets prevent a duplicate chunk or a missing prefix from being spliced into the text. A complete interim message can replace its streamed segment. A new generation, idle transition or replay gap invalidates the live view. Replayed events and mismatched routes are ignored.
 
 Only visible user and assistant text is eligible. History rows with tool identifiers, hidden flags or display kinds are skipped. Common secret patterns and reasoning tags are filtered before truncation. A live segment over 32,768 UTF-16 units is dropped. The model receives the first visible user goal, up to six recent main messages including the latest live text when available, up to six recent side messages, the last sent amendment and the current question. Each excerpt is limited to 800 UTF-16 units. The live excerpt uses the tail. A user may need to restate older decisions.

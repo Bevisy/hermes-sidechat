@@ -10,7 +10,7 @@ Ask a question while Hermes is working. Side Chat opens beside the main conversa
 
 ## Try it
 
-Open a connected chat in the Hermes Portal layout. Press **⌘K** on macOS or **Ctrl+K** on Windows or Linux and choose **Open Side Chat**. Type in the side panel. Enter sends a side message and Shift+Enter inserts a line break.
+First enable **Side Chat** in **Hermes Market → Plugins**. The Desktop switch is separate from CLI activation. Open a connected chat in the Hermes Portal layout. Press **⌘K** on macOS or **Ctrl+K** on Windows or Linux and choose **Open Side Chat**. Type in the side panel. Enter sends a side message and Shift+Enter inserts a line break.
 
 | You ask in Side Chat | What to expect |
 | --- | --- |

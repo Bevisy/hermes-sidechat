@@ -486,6 +486,15 @@ webapp:
             .locator('header')
             .getByText(/^(Idle|空闲)$/)
             .waitFor()
+          // Enable the plugin on an existing idle session with no new session.info.
+          const dir = path.join(sandbox.hermesHome, 'desktop-plugins', 'side-chat')
+          fs.renameSync(dir, sandbox.root + '/disabled')
+          await open('Reload desktop plugins')
+          await panel.waitFor({ state: 'detached' })
+          fs.renameSync(sandbox.root + '/disabled', dir)
+          await open('Reload desktop plugins')
+          await open()
+          await input.waitFor()
           await apply()
           await page
             .getByText(/B-DONE/)

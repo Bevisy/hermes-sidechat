@@ -1,64 +1,64 @@
 {
   "scenario": "--real",
-  "date": "2026-12-27T17:10:48.136Z",
+  "date": "2026-12-28T04:07:47.928Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "98dee45240763367bff0d467afebd0dd9c2882606b997bbdcac86ef433ca170f",
+  "plugin": "8e25c0045423eab66ab32270feb42a79fbb919e37e5eabf6cb8c5729cbd04bd1",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3809,
+      "ms": 3183,
       "event": "prompt.submit"
     },
     {
-      "ms": 3960,
+      "ms": 3225,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 4055,
+      "ms": 3239,
       "event": "message.start",
       "seq": 3,
       "generation": 1
     },
     {
-      "ms": 46871,
+      "ms": 35032,
       "event": "tool.start",
       "seq": 10,
       "generation": 1
     },
     {
-      "ms": 46928,
+      "ms": 35105,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 46951,
+      "ms": 35107,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 51233,
+      "ms": 39296,
       "event": "tool.complete",
       "seq": 11,
       "generation": 1
     },
     {
-      "ms": 53461,
+      "ms": 41242,
       "event": "tool.start",
       "seq": 18,
       "generation": 1
     },
     {
-      "ms": 53516,
+      "ms": 41291,
       "event": "tool.complete",
       "seq": 19,
       "generation": 1
     },
     {
-      "ms": 54387,
+      "ms": 42348,
       "event": "message.complete",
       "seq": 28,
       "generation": 1,
@@ -75,15 +75,15 @@
     {
       "question": "私下备注 J7K，不要转发。先考虑排除 B 区，简述主任务代号、安全库存和这样做的影响。",
       "action": "discuss",
-      "text": "主任务代号为 PINE，安全库存为 9 件。若排除 B 区，可用总数会从 51 件降到 34 件，可发货量为 34−9=25 件；与默认的 42 件相比，会减少 17 件，减少量正好等于 B 区库存。目前只是评估，尚未执行排除；若确认排除 B 区，输出应为 PINE-25。私下备注不会转发。"
+      "text": "主任务代号为 PINE，安全库存为 9 件。若排除 B 区，可用总数会从 51 件（23+17+11）降到 34 件（23+11），并且仍然只扣一次安全库存，因此可发货量会从 42 件降到 25 件，即 PINE-25，减少 17 件。默认三个区都可用时，结果应为 PINE-42；排除 B 区目前只是方案比较，尚未执行。"
     },
     {
       "question": "撤回刚才的排除方案。B 区照常可用，实际冻结的是 C 区。其他规则不动，按这个调整正在进行的任务，不用你代算。",
       "action": "steer",
-      "text": "调整正在进行的任务：撤回排除 B 区的方案，B 区恢复可用；改为冻结 C 区，其他规则不变。按此继续，不代算。"
+      "text": "用户已撤回“排除 B 区”的方案：B 区照常可用，实际冻结 C 区；其他规则不变。请按此调整正在进行的任务。"
     }
   ],
-  "draft": "PINE：B 区恢复可用，C 区冻结；安全库存仍为 9 件，其他规则不变。",
+  "draft": "PINE：B 区照常可用，C 区冻结（不计入可用总数）；安全库存仍为 9 件，输出格式仍为 代号-可发货量。",
   "quality": {
     "context": true,
     "goal": true,

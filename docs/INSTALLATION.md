@@ -35,7 +35,7 @@ The command leaves any existing file in place. Back it up before replacing it. C
 
 ## Check the panel
 
-1. For a package install, choose **Rescan** under **Capabilities → Plugins** or restart Desktop. For a manual install, reload the Portal page. Open a connected conversation with a visible user message.
+1. In **Hermes Market → Plugins** (or **Capabilities → Plugins**), turn on **Side Chat**. Use **Rescan** if the row is missing. A CLI install with `--enable` can still leave the Desktop component switched off. For a manual install, reload the Portal page. Open a connected conversation with a visible user message.
 2. Open the command palette with **⌘K** or **Ctrl+K**, then select **Open Side Chat**. You can assign your own shortcut in Hermes.
 3. Ask “What is the main task? Just explain it.” Check that your main draft is intact. Try a change on a harmless running task and compare the receipt to the main chat's next action.
 

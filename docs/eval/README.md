@@ -2,7 +2,7 @@
 
 These are small, controlled integration tests on macOS ARM64 with Hermes 1.1.1, Portal Webapp, headless Chromium and a real Gateway. The JSON reports identify the Hermes commit, plugin SHA-256 and model. The live runs used DeepSeek V4.1 Flash at temperature 0.2 for both conversations. The results cover this setup only.
 
-## Release evidence
+## Release evidence for 0.1.1
 
 | Test | Main result | What reached the main task |
 | --- | --- | --- |
@@ -12,7 +12,9 @@ These are small, controlled integration tests on macOS ARM64 with Hermes 1.1.1, 
 | [PINE change](real/real-revert.json) | PINE-31 | One amendment keeping B available and freezing C |
 | [NOVA follow-up](refresh.json) | NOVA-QKTD-482 | No change during or after the turn |
 
-All five plugin checks passed. Four main results met their task contracts. In NOVA the main agent inserted an extra hyphen between the letters and digits. Side Chat read back the exact result, identified the formatting error and left the task alone. In that report `passed` covers the read-back test and `mainFormat` is false. The strict verifier reports this as one model failure.
+All five plugin checks passed. Four main results met their task contracts. In NOVA the main agent inserted an extra hyphen between the letters and digits. Side Chat read back the exact result and left the task alone. In that report `passed` covers the read-back test and `mainFormat` is false. The strict verifier reports this as one model failure.
+
+The [idle test](idle.json) unloads and reloads the plugin after the main task completes. It checks that the restored panel can start one requested turn without waiting for the user to send another main message.
 
 The [panel test](panel.json) measured both one-line composers at y=793–847 with a 12 px corner radius at 1440×900. At 1280×760 the main toolbar wraps and both composers end at y=707. The other scripted runs cover [steering](steer.json), [idle submission](idle.json), [stopping](stop.json), [a paused queue](held.json), [reload](lifecycle.json) and [a lost receipt](lost.json).
 

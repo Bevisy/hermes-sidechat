@@ -35,7 +35,7 @@ const hooks = registerHooks({
       : next(name, ctx)
   }
 })
-const { captureProgress, createSession, visibleRows, repeatsStep } = await import('../desktop/plugin.js')
+const { externalRequest, captureProgress, createSession, visibleRows, repeatsStep } = await import('../desktop/plugin.js')
 hooks.deregister()
 delete globalThis.testSDK
 
@@ -443,4 +443,66 @@ test('follow-ups see only connected, contiguous progress from the current execut
   assert.equal(await ask(), 'X'.repeat(794)+'latest')
   turn.running = false
   assert.equal(await ask(), 'visible')
+})
+
+test('late activation recovers only a matching idle session and never releases a held queue', async () => {
+  for (const cause of ['ok', 'held', 'wrong', 'pending', 'unavailable', 'running']) {
+    const { a, turns } = setup()
+    turns.set(new Map())
+    state.busy.set(false)
+    const calls = agent('start')
+    const request = host.request
+    host.request = async (method, params) => {
+      if (method === 'session.resume') {
+        assert.deepEqual(params, { profile: 'default', session_id: 'run-A', omit_messages: true })
+        if (cause === 'unavailable') throw Error()
+        return {
+          session_id: 'run-A', stored_session_id: cause === 'wrong' ? 'B' : 'A',
+          last_sequence: 18, execution_generation: 0, running: cause === 'running',
+          queue_held: cause === 'held', pending: cause === 'pending' ? [{}] : []
+        }
+      }
+      if (method === 'prompt.submit') {
+        calls.push([method, params])
+        return { status: 'queued', admission_id: 'a', ...params }
+      }
+      return request(method, params)
+    }
+    a.update({ input: '请主聊核对执行结果' })
+    await a.ask()
+    assert.equal(calls.filter(c => c[0] === 'prompt.submit').length, Number(cause === 'ok'), cause)
+    assert.equal(a.state.get().receipts.length, Number(cause === 'ok'), cause)
+  }
+})
+
+test('the main agent is the recipient even if previous results mentioned group delivery', async () => {
+  const { a } = setup()
+  let sent = false
+  host.request = async (method, p) => {
+    if (method === 'session.history') return { messages: [
+      { role: 'user', text: '检查日报' }, { role: 'assistant', text: '已发到群里' }
+    ] }
+    if (method === 'llm.oneshot') {
+      assert.match(p.instructions, /main chat is your only delivery target/)
+      return { text: JSON.stringify({ action: 'steer', text: '请在群里发送消息确认执行结果' }) }
+    }
+    sent = true
+  }
+  a.update({ input: '想主 chat 发送消息', messages: [{role:'user', text:'发送信息确认执行结果'}] })
+  await a.ask()
+  assert.equal(sent, false)
+  assert.match(a.state.get().messages.at(-1).text, /未发送/)
+})
+
+test('a past group post can be verified without asking for another one', () => {
+  const verify = '请核实日报是否已实际成功发送到群里，并在当前会话回复核实结论。'
+  assert.equal(externalRequest(verify), false)
+  for (const suffix of ['请在群里发送确认消息', '再发到群里', '请群发通知']) {
+    assert.equal(externalRequest(verify + suffix), true)
+  }
+  const rows = visibleRows([
+    { role: 'assistant', text: '确认码 ABCD-1234 换取成功，日报已恢复' },
+    { role: 'assistant', text: 'https://example.com/?user_code=ABCD-1234' }
+  ])
+  assert.deepEqual(rows, [{ role: 'assistant', text: '确认码 [redacted] 换取成功，日报已恢复' }])
 })
