@@ -1,6 +1,6 @@
 # Earlier P2 runs
 
-The [previous local candidate](60d204a/) used two different plugin digests. Its report files keep those original digests. They are historical evidence, separate from release verification.
+The previous local candidate `60d204a` used two different plugin digests. Its report files keep those original digests. They are historical evidence, separate from release verification.
 
 - [Two deliveries](60d204a/parallel.json) reached the main model. The first instruction repeated the old west count. The initial [DeepSeek run](60d204a/parallel-initial.json) succeeded, but a [partial run](60d204a/parallel-partial.json) delivered only the west change.
 - [PINE](60d204a/real-revert.json) forwarded a side-only instruction. Execution still produced 31.
