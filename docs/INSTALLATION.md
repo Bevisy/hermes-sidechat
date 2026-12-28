@@ -36,8 +36,10 @@ The command leaves any existing file in place. Back it up before replacing it. C
 ## Check the panel
 
 1. In **Hermes Market → Plugins** (or **Capabilities → Plugins**), turn on **Side Chat**. Use **Rescan** if the row is missing. A CLI install with `--enable` can still leave the Desktop component switched off. For a manual install, reload the Portal page. Open a connected conversation with a visible user message.
-2. Open the command palette with **⌘K** or **Ctrl+K**, then select **Open Side Chat**. You can assign your own shortcut in Hermes.
+2. Open the command palette with **⌘K** or **Ctrl+K**, then select **Open Side Chat**. The default shortcut is **⌘⌥S** on macOS and **Ctrl+Alt+S** on Windows and Linux. You can reassign it in Hermes.
 3. Ask “What is the main task? Just explain it.” Check that your main draft is intact. Try a change on a harmless running task and compare the receipt to the main chat's next action.
+
+Try `/side` only after **Open Side Chat** is available. This command is handled by the Desktop composer plugin. It is unavailable in the terminal, in messaging integrations and when the plugin is disabled. See [opening with context and managing archives](../README.md#open-with-context).
 
 If the command is missing, check `hermes plugins list`, the selected profile, and whether the plugin is enabled. Remove any duplicate development copy from the desktop-plugins directory after backing it up. If there is no reply, check the active connection and the model's support for structured responses.
 

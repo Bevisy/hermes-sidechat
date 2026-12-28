@@ -47,7 +47,10 @@ export function record(page) {
         const { method, text } = pending.get(m.id)
         pending.delete(m.id)
         const r = m.result
-        if (method === 'session.interrupt') return
+        if (method === 'session.interrupt') {
+          state.interruptAcknowledged = !m.error && r != null
+          return
+        }
         if (method === 'session.steer' ? r?.text !== text : !r?.admission_id || r.ref?.session_id !== target)
           faults.push('invalid receipt')
         log({ event: method + '.ack', generation: r?.execution_generation, status: r?.status })

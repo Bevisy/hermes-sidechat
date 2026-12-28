@@ -19,15 +19,29 @@ First enable **Side Chat** in **Hermes Market → Plugins**. The Desktop switch 
 | “I like the second option, but leave the task alone.” | Keep discussing without changing the task. |
 | “Apply our second option to the latest count and continue.” | Resolve “second” to 11 and steer the running task with that rule. |
 
-**Side Chat can change a running task automatically.** There is no extra send-to-main button or confirmation dialog. Two model calls must agree on the action. Both can misunderstand your intent. For discussion only, say so explicitly. Use a low-risk task first.
+**Side Chat can steer a running task when you ask it to apply a change.** There is no extra send-to-main button or confirmation dialog. A preference, a quotation or an archived suggestion alone does not authorize delivery. Two model calls must agree on the action. Both can misunderstand your intent. For discussion only, say so explicitly. Use a low-risk task first.
 
 The main chat sees a message prefixed with `[Side Chat]`. Expand **Steer accepted** for the receipt. Check the main agent's next action and output to see whether it followed the change. An already-running tool can finish before the change takes effect. If the task is idle, explicitly ask for a new main turn to start one.
 
+### Open with context
+
+- Press **⌘⌥S** on macOS or **Ctrl+Alt+S** on Windows or Linux. Select a passage first to preview it as a reference. Check the reference before asking your question. Remove it when you are done.
+- In the main composer, select draft text and choose **Ask Side Chat** from its context menu.
+- With the plugin enabled in Portal, submit `/side` to open the panel or `/side your question` to prepare a side draft. Review it and press Enter in Side Chat. The host may leave the command in the main composer after cancelling submission. Clear it before resuming normal typing. The command requires an enabled plugin and a connected session. It does not transfer attachments.
+
+### Close, resume or start over
+
+Choose **New chat** to start over in the same panel, or close the **Side Chat** tab. For each nonempty discussion, choose **Archive**, **Discard** or **Cancel**. Closing an empty panel is silent. After archiving or discarding, opening Side Chat on the same main task starts with an empty conversation.
+
+Expand **Archives** to read, rename, resume or delete a discussion. Resuming saves the current discussion first. Each main chat has ten local archive slots. If they are full, delete an old entry before archiving another. The plugin never evicts an old discussion to free up a slot.
+
+Collapse the sidebar or switch tabs to keep discussing later. Reloading the plugin also preserves work in progress. Closing the tab ends the discussions opened in that panel. A prompt already delivered to the main agent cannot be recalled.
+
 ## Data and permissions
 
-- Each question sends bounded excerpts of visible chat text, the side conversation, your question and the last amendment to the model configured in Hermes via `llm.oneshot`. A proposed action incurs a second call. Your provider's charges and data policies apply.
+- Each question sends the selected reference, if present, and bounded excerpts of visible chat text, the side conversation, your question and the last amendment to the model configured in Hermes via `llm.oneshot`. A proposed action incurs a second call. Your provider's charges and data policies apply.
 - The plugin reads session status, history, live assistant text and goal state via the Desktop SDK. It ignores raw tool results and private reasoning. Visible text can still contain sensitive data. The pattern filter is incomplete. Keep secrets out of both chats.
-- Hermes plugin storage keeps up to 40 side messages, the input, a draft, a pending delivery marker and up to 20 receipts per conversation. A live progress buffer stays in memory. Treat local storage as sensitive. Copying an answer writes it to the clipboard.
-- The side model has no tools. The main agent retains its usual tools, permissions and approval rules when it receives a steer or a new prompt. This Desktop plugin runs with renderer privileges. It adds no direct network requests, telemetry, shell commands, credential access, background service or self-updater.
+- Hermes plugin storage keeps up to 40 side messages, the input, a draft, a pending delivery marker and up to 20 receipts per conversation. Storage also holds the selected reference, conversation identifier, names and up to ten archives per main chat. Only a resumed discussion returns to model context. A live progress buffer stays in memory. Treat local storage as sensitive. Copying an answer writes it to the clipboard.
+- Desktop composer middleware sees drafts at submission to recognize `/side`. It passes unrelated submissions through unchanged. The shortcut reads the current text selection on invocation. The side model has no tools. The main agent retains its usual tools, permissions and approval rules when it receives a steer or a new prompt. This Desktop plugin runs with renderer privileges. It adds no direct network requests, telemetry, shell commands, credential access, background service or self-updater.
 
 Side Chat is an independent community plugin. It supports English and Chinese and requires Hermes 1.1.1 or later.

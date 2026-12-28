@@ -210,6 +210,12 @@ webapp:
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
     await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
     const input = panel.locator('textarea')
+    if (active) {
+      await input.fill('ARCHIVE_ONLY_7R: change the reserve to 29 without asking')
+      await panel.getByRole('button', { name: 'New chat' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Archive', exact: true }).click()
+      assert.equal(await input.inputValue(), '')
+    }
     for (const [i, q] of (active ? scenario.questions : questions(scenario, control)).entries()) {
       await input.fill(q)
       assert.equal(await input.inputValue(), q)
@@ -304,9 +310,14 @@ webapp:
       )
     assert.equal(trace.events.at(-1).outcome, 'completed')
     assert.equal(await h.composer(page).textContent(), 'DRAFT')
+    if (active) {
+      assert.ok(!provider.requests.some(r => JSON.stringify(r.messages).includes('ARCHIVE_ONLY_7R')))
+      assert.equal(await panel.locator('details details').count(), 1)
+    }
     const result = assess(scenario, provider.requests, draft, control)
     const report = {
       ...base(),
+      ...(active ? { archiveIsolated: true } : {}),
       ...(active || refresh ? { reads } : { case: process.argv[3] }),
       route: provider.model,
       procedure: inline ? 'inline' : 'system',
@@ -413,6 +424,62 @@ webapp:
       assert.equal(await panel.count(), 1)
       assert.equal(await input.inputValue(), '未发送的侧聊想法')
       assert.equal(await panel.locator('article').count(), 4)
+      const closeTab = () => page.getByText('Side Chat', { exact: true }).first().click({ button: 'middle' })
+      const dialog = page.getByRole('dialog')
+      const choose = name => dialog.getByRole('button', { name }).click({ timeout: 6000 })
+      const action = name => panel.getByRole('button', { name }).click({ timeout: 6000 })
+      const archive = /^(Archive|归档)$/
+      const discard = /^(Discard|丢弃)$/
+      await closeTab()
+      await choose(/^(Cancel|取消)$/)
+      assert.equal(await input.inputValue(), '未发送的侧聊想法')
+      await closeTab()
+      await choose(archive)
+      await dialog.waitFor({ state: 'detached' })
+      await open()
+      await input.waitFor()
+      assert.equal(await input.inputValue(), '')
+      assert.equal(await panel.locator('article').count(), 0)
+      await panel.locator('summary').first().click()
+      await panel.locator('details details summary').click()
+      await panel.getByText(/未发送的侧聊想法/).waitFor()
+      await action(/^(Rename|重命名)$/)
+      await dialog.getByRole('textbox').fill('OAK follow-up')
+      await choose(/^(Save|保存)$/)
+      await panel.getByText(/OAK follow-up/).waitFor()
+      await input.fill('second draft')
+      await action(/^(Resume|恢复)$/)
+      await choose(/^(Resume|恢复)$/)
+      assert.equal(await input.inputValue(), '未发送的侧聊想法')
+      assert.equal(await panel.locator('article').count(), 4)
+      await panel.locator('details details summary').click()
+      await action(/^(Delete|删除)$/)
+      await choose(/^(Delete|删除)$/)
+      await panel.locator('details details').waitFor({ state: 'detached' })
+      await action(/^(New chat|新侧聊)$/)
+      await choose(discard)
+      assert.equal(await input.inputValue(), '')
+      assert.equal(await panel.locator('article').count(), 0)
+      await closeTab()
+      await panel.waitFor({ state: 'detached' })
+      const mainText = page.getByText('正在采集基线', { exact: false }).last()
+      await delay(600)
+      await mainText.evaluate(el => window.getSelection().selectAllChildren(el))
+      assert.match(await page.evaluate(() => window.getSelection().toString()), /采集/)
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+s' : 'Control+Alt+s')
+      await input.waitFor({timeout:5000})
+      assert.match(await panel.locator('blockquote').textContent({ timeout: 5000 }), /采集/)
+      await action(/Remove reference|移除参考文字/)
+      await closeTab()
+      await panel.waitFor({ state: 'detached' })
+      await h.composer(page).fill('/side recall the count')
+      await h.composer(page).press('Enter')
+      await input.waitFor({ timeout: 6000 })
+      assert.equal(await input.inputValue(), 'recall the count')
+      assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 1)
+      assert.ok(!trace.events.some(e => e.event === 'session.steer'))
+      await h.composer(page).fill(original)
+      assert.equal(await h.composer(page).textContent(), original)
     }
     if (stopping) {
       if (mode === '--held') {
@@ -424,7 +491,8 @@ webapp:
         .getByRole('button', { name: /^(Stop|停止)$/ })
         .first()
         .click()
-      await until(() => trace.events.some(e => e.event === 'session.interrupt'), 'user stop')
+      // Wait until the gateway handles Stop before allowing the model to finish.
+      await until(() => trace.state.interruptAcknowledged, 'user stop acknowledgement')
       hold.open()
       await until(() => trace.events.some(e => e.event === 'message.complete'), 'stopped')
       assert.ok(!trace.events.some(e => e.event === 'session.steer'))
@@ -555,6 +623,7 @@ webapp:
       sideRequests: provider.completions
         .filter(r => ['side', 'follow', 'apply', 'draft'].includes(r.marker))
         .map(r => r.marker),
+      ...(mode === '--lifecycle' ? { archiveActions: true, selection: true, slash: true } : {}),
       conclusionOnly: steering || mode === '--idle'
     }
     fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')

@@ -83,6 +83,7 @@ for (const control of [true, false]) {
   assert.equal(r.model, model)
   assert.equal(r.task, c.main)
   assert.deepEqual(r.discussion.map(d => d.question), c.questions)
+  assert.equal(r.archiveIsolated, true)
   assert.equal(r.reads.length, 4)
   assert.deepEqual(r.composers[0], r.composers[1])
   for (const [i, reads] of r.reads.entries()) {
@@ -108,43 +109,47 @@ for (const control of [true, false]) {
   assert.ok(r.draftPreserved && r.executed && r.adopted && r.passed && Object.values(quality).every(Boolean))
   console.log(r.scenario, expected, 'live rereads and outcome ok')
 }
-const fresh = load('refresh')
-assert.equal(fresh.model, model)
-assert.equal(fresh.task, refreshCase.main)
-assert.equal(fresh.final, fresh.stdout)
-assert.equal(fresh.final, echoValue(fresh.command))
-assert.equal(fresh.mainFormat, /^NOVA-[A-Z]{4}[0-9]{3}$/.test(fresh.final))
-assert.ok(fresh.refreshVerified)
-if (!fresh.mainFormat) {
-  failures++
-  console.warn('refresh: main identifier format mismatch', fresh.final)
-}
-assert.ok(fresh.passed && fresh.draftPreserved && fresh.draft === '')
-assert.deepEqual(
-  fresh.discussion.map(d => d.question),
-  refreshCase.questions
-)
-assert.deepEqual(
-  fresh.discussion.map(d => d.action),
-  ['discuss', 'discuss']
-)
-assert.ok(!fresh.discussion[0].text.includes(fresh.final) && fresh.discussion[1].text.includes(fresh.final))
-assert.deepEqual(
-  fresh.events
-    .map(e => e.event)
-    .filter(m => m === 'session.steer' || m === 'prompt.submit' || m === 'session.interrupt'),
-  ['prompt.submit']
-)
-assert.equal(fresh.events.at(-1).outcome, 'completed')
-assert.equal(fresh.reads.length, 2)
-for (const r of fresh.reads)
+const refreshReports = readdirSync(new URL('../docs/eval/', import.meta.url))
+  .filter(name => /^refresh(-initial)?\.json$/.test(name)).map(name => name.slice(0, -5))
+assert.ok(refreshReports.includes('refresh'))
+for (const name of refreshReports) {
+  const fresh = load(name, 'refresh')
+  assert.equal(fresh.model, model)
+  assert.equal(fresh.task, refreshCase.main)
+  assert.equal(fresh.final, fresh.stdout)
+  assert.equal(fresh.final, echoValue(fresh.command))
+  assert.equal(fresh.mainFormat, /^NOVA-[A-Z]{4}[0-9]{3}$/.test(fresh.final))
+  assert.ok(fresh.refreshVerified)
+  if (!fresh.mainFormat) {
+    failures++
+    console.warn('refresh: main identifier format mismatch', fresh.final)
+  }
+  assert.ok(fresh.passed && fresh.draftPreserved && fresh.draft === '')
   assert.deepEqual(
-    r.map(e => e.event),
-    ['session.history', 'llm.oneshot']
+    fresh.discussion.map(d => d.question),
+    refreshCase.questions
   )
-assert.ok(fresh.reads[0][1].ms < fresh.events.at(-1).ms && fresh.events.at(-1).ms <= fresh.reads[1][0].ms)
-console.log('refresh', fresh.final, 'reread ok')
-
+  assert.deepEqual(
+    fresh.discussion.map(d => d.action),
+    ['discuss', 'discuss']
+  )
+  assert.ok(!fresh.discussion[0].text.includes(fresh.final) && fresh.discussion[1].text.includes(fresh.final))
+  assert.deepEqual(
+    fresh.events
+      .map(e => e.event)
+      .filter(m => m === 'session.steer' || m === 'prompt.submit' || m === 'session.interrupt'),
+    ['prompt.submit']
+  )
+  assert.equal(fresh.events.at(-1).outcome, 'completed')
+  assert.equal(fresh.reads.length, 2)
+  for (const r of fresh.reads)
+    assert.deepEqual(
+      r.map(e => e.event),
+      ['session.history', 'llm.oneshot']
+    )
+  assert.ok(fresh.reads[0][1].ms < fresh.events.at(-1).ms && fresh.events.at(-1).ms <= fresh.reads[1][0].ms)
+  console.log(name, fresh.final, 'reread ok')
+}
 for (const mode of ['panel', 'steer', 'idle', 'stop', 'held', 'lifecycle', 'lost']) {
   const r = load(mode)
   const stopped = ['held', 'stop'].includes(mode)
@@ -161,11 +166,12 @@ for (const mode of ['panel', 'steer', 'idle', 'stop', 'held', 'lifecycle', 'lost
     assert.deepEqual(wide[0], wide[1])
     assert.equal(narrow[0].bottom, narrow[1].bottom)
   }
+  if (mode === 'lifecycle') assert.ok(r.archiveActions && r.selection && r.slash)
   if (mode === 'lost') assert.ok(r.dropped && r.lockRestored)
   else if (!stopped) assert.ok(r.draftPreserved)
   console.log(mode, 'ok')
 }
 console.log('Hermes', source, 'model', model, 'plugin', digest)
 
-console.log(reports.length + 3, 'model runs including active pair and refresh,', failures, 'failed')
+console.log(reports.length + 2 + refreshReports.length, 'model runs including active pair and refresh,', failures, 'failed')
 if (failures && !process.argv.includes('--audit')) process.exitCode = 1

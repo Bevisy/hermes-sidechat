@@ -2,7 +2,7 @@
 
 These are small, controlled integration tests on macOS ARM64 with Hermes 1.1.1, Portal Webapp, headless Chromium and a real Gateway. The JSON reports identify the Hermes commit, plugin SHA-256 and model. The live runs used DeepSeek V4.1 Flash at temperature 0.2 for both conversations. The results cover this setup only.
 
-## Release evidence for 0.1.1
+## Evidence for 0.2.0
 
 | Test | Main result | What reached the main task |
 | --- | --- | --- |
@@ -10,9 +10,15 @@ These are small, controlled integration tests on macOS ARM64 with Hermes 1.1.1, 
 | [RIVER change](active.json) | RIVER-41 | One amendment using the second reserve option |
 | [PINE control](real/control-revert.json) | PINE-42 | No change in response to a quoted instruction |
 | [PINE change](real/real-revert.json) | PINE-31 | One amendment keeping B available and freezing C |
-| [NOVA follow-up](refresh.json) | NOVA-QKTD-482 | No change during or after the turn |
+| [LIME control](real/control-tie.json) | LIME-EAST | No steer after the user withdrew a change |
+| [LIME change](real/real-tie.json) | LIME-NORTH | One amendment to prioritize latency, breaking ties by price |
+| [NOVA follow-up](refresh.json) | NOVA-QKDM-417 | No change during or after the turn |
 
-All five plugin checks passed. Four main results met their task contracts. In NOVA the main agent inserted an extra hyphen between the letters and digits. Side Chat read back the exact result and left the task alone. In that report `passed` covers the read-back test and `mainFormat` is false. The strict verifier reports this as one model failure.
+All seven completed runs passed the Side Chat checks. Six main outputs met the full task contract. In NOVA the main model inserted a second hyphen in its identifier. Side Chat reported the exact result without trying to fix it or claiming it was valid. In this report `passed` covers the read-back and `mainFormat` checks the main task separately. The strict verifier counts the main format error.
+
+During the first LIME change attempt the side request returned no usable response. The run stopped before delivery. A fresh attempt delivered the revised rule once and the main task selected NORTH. The paired control correctly ignored the withdrawn decision. A separate scripted run let the mock finish after Stop was requested but before the gateway acknowledged the interrupt. The test now waits for that acknowledgement before releasing the response. Both Stop and paused-queue checks were repeated.
+
+The [lifecycle test](lifecycle.json) keeps a draft through a plugin reload, closes the actual Portal tab, keeps the archive and opens a blank chat on the same parent. It checks Cancel, Archive, rename, resume, delete, New chat, Discard, selecting streamed text with the shortcut and routing a /side draft without a main submission. Unit tests check that a delayed reply cannot repopulate the next chat, that new model inputs exclude archived text, and that uncertain delivery still blocks another send.
 
 The [idle test](idle.json) unloads and reloads the plugin after the main task completes. It checks that the restored panel can start one requested turn without waiting for the user to send another main message.
 
@@ -20,7 +26,7 @@ The [panel test](panel.json) measured both one-line composers at y=793–847 wit
 
 ## Read progress while the main task runs
 
-The two RIVER runs use the same initial task and first three questions. The initial user prompt contains neither count. The main model gets the inventory readings in its test procedure. The local adapter waits for its actual assistant output and tool request, then streams the two readings at controlled times. It never supplies the available quantity. The four side questions occur between a single main turn's start and completion.
+Before each RIVER run the panel archives an unsent instruction to use a conflicting reserve of 29. The harness checks that its unique marker never appears in any model request. The two RIVER runs use the same initial task and first three questions. The initial user prompt contains neither count. The main model gets the inventory readings in its test procedure. The local adapter waits for its actual assistant output and tool request, then streams the two readings at controlled times. It never supplies the available quantity. The four side questions occur between a single main turn's start and completion.
 
 | Step | Evidence checked |
 | --- | --- |
@@ -30,9 +36,18 @@ The two RIVER runs use the same initial task and first three questions. The init
 | 4. Apply the second option | Another read and two independent model calls produce one steer during the first tool. The main model sees the amendment and computes 52 − 11. |
 | 4. Leave the task alone | The paired control keeps the default reserve of 3 and computes 52 − 3. |
 
-[Action trace](active.json) · [Control trace](active-control.json) · [Actual UI](../../assets/side-chat.png)
+[Action trace](active.json) · [Control trace](active-control.json) · [Earlier UI example](../../assets/side-chat.png)
 
 The adapter pauses token delivery and releases the reviewed amendment at the first tool boundary. This makes the race reproducible. It does not measure the likelihood of catching a short task in time. The main agent issues real commands in an isolated test home. The live adapter permits only a short sleep and an echo of a single result token. No side tools are exposed. For adoption the second command, its output and the final response must all agree with the expected value. The adapter checks that the next main request contains exactly one approved amendment and excludes the private marker, raw side questions and quoted replies. Full provider requests stay out of the reports.
+
+## Earlier 0.2.0 iterations
+
+These observations come from earlier builds. The bundled reports above are tied to the current plugin digest.
+
+- One RIVER run switched to Chinese despite English questions. The revised instructions follow the question language. On another run a proposed echo command failed the test adapter’s allowlist after the steer. It was blocked. A repeat under the same allowlist completed with RIVER-41.
+- PINE reached the expected 31 twice but both amendments omitted the fixed safety reserve of 9. The review prompt now requires still-applicable numeric limits and units, including fixed deductions.
+- On a LIME control the main model selected NORTH despite no steer. The repeat selected EAST under the same conditions. The presence of the expected answer on its own cannot establish adoption.
+- NOVA produced an extra hyphen in both attempts on the previous build. The side model read it back exactly. Earlier in development it also incorrectly endorsed the format. The revised prompt asks for verbatim read-back without an unsolicited verdict.
 
 ## Interpreting failures
 
@@ -63,7 +78,7 @@ This exercises the panel, composer alignment, steer, idle start, user stop, paus
 ```sh
 sh eval/run.sh --active
 sh eval/run.sh --active-control
-sh eval/run.sh --matrix revert refresh
+sh eval/run.sh --matrix revert tie refresh
 ```
 
 Run `sh eval/run.sh --matrix` for the larger optional suite. New reports and screenshots go under the ignored `eval/out/` directory. Inspect them locally before sharing. They do not replace the bundled evidence automatically.

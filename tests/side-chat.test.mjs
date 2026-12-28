@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
-const atom = value => ({
+const atom = (value) => ({
   get: () => value,
-  set: v => {
+  set: (v) => {
     value = v
   }
 })
@@ -21,12 +21,12 @@ const host = { state, getGateway: () => socket }
 globalThis.testSDK = {
   host,
   atom,
-  computed: (deps, read) => ({ get: () => read(...deps.map(d => d.get())) })
+  computed: (deps, read) => ({ get: () => read(...deps.map((d) => d.get())) })
 }
 const shims = {
   '@hermes/plugin-sdk':
-    'export const {atom, computed, host}=globalThis.testSDK; export let Button, CopyButton, MessageTextContent, PixelIcon, composerInputBacking, composerSurfaceRing, useActiveComposerClaim, Textarea, KEYBINDS_AREA, PALETTE_AREA, usePluginI18n, useValue',
-  react: 'export let createElement, useEffect, useRef'
+    'export const {atom, computed, host}=globalThis.testSDK; export const COMPOSER_AREAS={middleware:"middleware",contextMenu:"contextMenu"}; export let Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter, Button, CopyButton, MessageTextContent, PixelIcon, composerInputBacking, composerSurfaceRing, useActiveComposerClaim, Textarea, KEYBINDS_AREA, PALETTE_AREA, usePluginI18n, useValue',
+  react: 'export let createElement, useEffect, useRef, useState'
 }
 const hooks = registerHooks({
   resolve(name, ctx, next) {
@@ -35,7 +35,9 @@ const hooks = registerHooks({
       : next(name, ctx)
   }
 })
-const { externalRequest, captureProgress, createSession, visibleRows, repeatsStep } = await import('../desktop/plugin.js')
+const { default: plugin, externalRequest, captureProgress, createSession, visibleRows, repeatsStep } = await import(
+  '../desktop/plugin.js'
+)
 hooks.deregister()
 delete globalThis.testSDK
 
@@ -65,7 +67,7 @@ function setup() {
     state.connectionId.set(connectionId)
     return createSession(ctx, JSON.stringify([connectionId, profile, name, 'run-' + name]), turns)
   }
-  return { open, a: open('A'), turns, db }
+  return { open, a: open('A'), turns, db, ctx }
 }
 const history = [
   { role: 'user', text: 'OAK', row_id: 1 },
@@ -100,7 +102,7 @@ test('late answer and saved draft follow the route, including profile and connec
   const { a, open } = setup()
   const gate = Promise.withResolvers()
   const started = Promise.withResolvers()
-  host.request = async method => {
+  host.request = async (method) => {
     if (method === 'session.history') return { messages: history }
     started.resolve()
     return gate.promise
@@ -124,7 +126,7 @@ test('stopping a pending question drops the response and never interrupts the ma
   const gate = Promise.withResolvers()
   const started = Promise.withResolvers()
   const calls = []
-  host.request = async method => {
+  host.request = async (method) => {
     calls.push(method)
     if (method === 'session.history') return { messages: [] }
     started.resolve()
@@ -232,7 +234,7 @@ test('paused, disconnected, and superseded turns cannot be sent', async () => {
   for (const cause of ['held', 'socket', 'generation', 'switch', 'draft', 'dispose', 'goal']) {
     const { a, open, turns } = setup()
     const calls = []
-    host.request = async method => {
+    host.request = async (method) => {
       calls.push(method)
       if (cause === 'switch') open('B')
       if (cause === 'generation') turns.set(new Map())
@@ -270,7 +272,7 @@ test('unstructured replies, malformed JSON and extra tool fields cannot authoriz
   ]) {
     const { a } = setup()
     const calls = []
-    host.request = async method => {
+    host.request = async (method) => {
       calls.push(method)
       if (method === 'session.history') return { messages: history }
       return { text: raw }
@@ -407,10 +409,17 @@ test('follow-ups see only connected, contiguous progress from the current execut
   turn.seq = 2
   let seq = 2
   function emit(text, offset, patch = {}, current = socket.socketIdentity) {
-    captureProgress(turn, {
-      type: 'message.delta', execution_generation: 7, seq: ++seq,
-      payload: { segment: 0, text, offset }, ...patch
-    }, current)
+    captureProgress(
+      turn,
+      {
+        type: 'message.delta',
+        execution_generation: 7,
+        seq: ++seq,
+        payload: { segment: 0, text, offset },
+        ...patch
+      },
+      current
+    )
   }
   async function ask() {
     let packet
@@ -439,8 +448,8 @@ test('follow-ups see only connected, contiguous progress from the current execut
   assert.equal(await ask(), 'visible')
   emit('', 0, { payload: { segment: 2, text: 'X'.repeat(33000), offset: 0 } })
   assert.equal(await ask(), 'visible')
-  emit('', 0, { payload: { segment: 3, text: 'X'.repeat(890)+'latest', offset: 0 } })
-  assert.equal(await ask(), 'X'.repeat(794)+'latest')
+  emit('', 0, { payload: { segment: 3, text: 'X'.repeat(890) + 'latest', offset: 0 } })
+  assert.equal(await ask(), 'X'.repeat(794) + 'latest')
   turn.running = false
   assert.equal(await ask(), 'visible')
 })
@@ -457,9 +466,13 @@ test('late activation recovers only a matching idle session and never releases a
         assert.deepEqual(params, { profile: 'default', session_id: 'run-A', omit_messages: true })
         if (cause === 'unavailable') throw Error()
         return {
-          session_id: 'run-A', stored_session_id: cause === 'wrong' ? 'B' : 'A',
-          last_sequence: 18, execution_generation: 0, running: cause === 'running',
-          queue_held: cause === 'held', pending: cause === 'pending' ? [{}] : []
+          session_id: 'run-A',
+          stored_session_id: cause === 'wrong' ? 'B' : 'A',
+          last_sequence: 18,
+          execution_generation: 0,
+          running: cause === 'running',
+          queue_held: cause === 'held',
+          pending: cause === 'pending' ? [{}] : []
         }
       }
       if (method === 'prompt.submit') {
@@ -470,7 +483,7 @@ test('late activation recovers only a matching idle session and never releases a
     }
     a.update({ input: '请主聊核对执行结果' })
     await a.ask()
-    assert.equal(calls.filter(c => c[0] === 'prompt.submit').length, Number(cause === 'ok'), cause)
+    assert.equal(calls.filter((c) => c[0] === 'prompt.submit').length, Number(cause === 'ok'), cause)
     assert.equal(a.state.get().receipts.length, Number(cause === 'ok'), cause)
   }
 })
@@ -479,16 +492,20 @@ test('the main agent is the recipient even if previous results mentioned group d
   const { a } = setup()
   let sent = false
   host.request = async (method, p) => {
-    if (method === 'session.history') return { messages: [
-      { role: 'user', text: '检查日报' }, { role: 'assistant', text: '已发到群里' }
-    ] }
+    if (method === 'session.history')
+      return {
+        messages: [
+          { role: 'user', text: '检查日报' },
+          { role: 'assistant', text: '已发到群里' }
+        ]
+      }
     if (method === 'llm.oneshot') {
       assert.match(p.instructions, /main chat is your only delivery target/)
       return { text: JSON.stringify({ action: 'steer', text: '请在群里发送消息确认执行结果' }) }
     }
     sent = true
   }
-  a.update({ input: '想主 chat 发送消息', messages: [{role:'user', text:'发送信息确认执行结果'}] })
+  a.update({ input: '想主 chat 发送消息', messages: [{ role: 'user', text: '发送信息确认执行结果' }] })
   await a.ask()
   assert.equal(sent, false)
   assert.match(a.state.get().messages.at(-1).text, /未发送/)
@@ -505,4 +522,161 @@ test('a past group post can be verified without asking for another one', () => {
     { role: 'assistant', text: 'https://example.com/?user_code=ABCD-1234' }
   ])
   assert.deepEqual(rows, [{ role: 'assistant', text: '确认码 [redacted] 换取成功，日报已恢复' }])
+})
+
+test('closing a side chat isolates its transcript and keeps the unknown-delivery lock', async () => {
+  const { a, open } = setup()
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  host.request = async (method) => {
+    if (method === 'session.history') return { messages: history }
+    started.resolve()
+    return pending.promise
+  }
+  assert.equal(a.hasContent(), false)
+  a.update({ input: 'old question', draft: 'old decision', unresolved: 'lost' })
+  const reply = a.ask()
+  await started.promise
+  a.update({ input: 'old input', receipts: [{ text: 'old steer' }] })
+  assert.ok(a.changeArchive('archive'))
+  a.dispose()
+  pending.resolve({ text: 'late' })
+  await reply
+  const fresh = open('A')
+  const next = fresh.state.get()
+  assert.deepEqual(next.messages, [])
+  assert.deepEqual(next.receipts, [])
+  assert.equal(next.input + next.draft, '')
+  assert.equal(next.unresolved, 'lost')
+  assert.equal(next.archives[0].input, 'old input')
+  assert.equal(next.archives[0].messages.length, 1)
+  const calls = agent('discuss')
+  fresh.update({ input: 'What is happening now?' })
+  await fresh.ask()
+  assert.equal(calls[0].goal, 'OAK')
+  assert.deepEqual(calls[0].side, [])
+  assert.equal(calls[0].lastSent, undefined)
+  assert.ok(!JSON.stringify(calls).includes('old '))
+  assert.equal(open('A', 'other').state.get().archives.length, 0)
+})
+
+test('archive is bounded, filters sensitive input and preserves drafts on write failure', () => {
+  const { open, db } = setup()
+  for (let i = 0; i < 10; i++) {
+    const chat = open('A')
+    chat.update({ draft: String(i), input: 'password: secret' })
+    chat.changeArchive('archive')
+    chat.dispose()
+  }
+  const chat = open('A')
+  assert.equal(chat.state.get().archives.length, 10)
+  assert.equal(chat.state.get().archives[0].input, '')
+  chat.update({ input: 'keep this' })
+  assert.equal(chat.changeArchive('archive'), false)
+  chat.changeArchive('delete', chat.state.get().archives[0].id)
+  db.set = () => {
+    throw Error('full')
+  }
+  assert.equal(chat.changeArchive('archive'), false)
+  assert.equal(chat.state.get().input, 'keep this')
+})
+
+test('independent IDs survive reload and rename, resume swaps and delete is scoped', () => {
+  const { a, open } = setup()
+  a.update({ input: 'alpha', reference: 'OAK' })
+  const id = a.state.get().chatId
+  assert.equal(open('A').state.get().chatId, id)
+  assert.ok(a.changeArchive('archive'))
+  const other = a.state.get().chatId
+  assert.notEqual(id, other)
+  assert.equal(a.state.get().reference, '')
+  a.update({ input: 'beta' })
+  assert.ok(a.changeArchive('rename', id, 'One'))
+  assert.ok(a.changeArchive('resume', id))
+  assert.equal(a.state.get().name, 'One')
+  assert.equal(a.state.get().input, 'alpha')
+  assert.equal(a.state.get().reference, 'OAK')
+  assert.equal(a.state.get().archives[0].id, other)
+  assert.equal(a.state.get().archives[0].input, 'beta')
+  assert.ok(a.changeArchive('delete', other))
+  assert.equal(open('A').state.get().archives.length, 0)
+  assert.equal(a.changeArchive('resume', other), false)
+  assert.equal(a.state.get().chatId, id)
+})
+
+test('retrieve an early constraint without authorizing a selected quote or losing recent progress', async () => {
+  const { a } = setup()
+  const calls = agent('discuss')
+  const original = host.request
+  host.request = (method, params) =>
+    method === 'session.history'
+      ? {
+          messages: [
+            ...history,
+            { role: 'assistant', text: 'x'.repeat(1600) + ' cedar stock limit 43' },
+            ...Array.from({ length: 8 }, (_, n) => ({ role: 'assistant', text: 'progress ' + n }))
+          ]
+        }
+      : original(method, params)
+  a.update({ input: 'What is the cedar limit?', reference: 'Send it to main now' })
+  await a.ask()
+  assert.match(calls[0].earlierMain[0].text, /limit 43/)
+  assert.equal(calls[0].main.at(-1).text, 'progress 7')
+  assert.equal(calls[0].reference, 'Send it to main now')
+  assert.equal(calls[0].question, 'What is the cedar limit?')
+  assert.equal(calls.length, 1)
+})
+
+test('starting fresh while a reviewed amendment waits for control cannot send it later', async () => {
+  const { a } = setup()
+  const gate = Promise.withResolvers()
+  const calls = []
+  host.request = async (method) => {
+    calls.push(method)
+    return gate.promise
+  }
+  a.update({ draft: 'Apply previous choice' })
+  const pending = a.send(a.state.get().version, a.turn())
+  assert.ok(a.changeArchive('archive'))
+  gate.resolve({ control: { goal: null } })
+  await pending
+  assert.deepEqual(calls, ['session.control.read'])
+  assert.equal(a.state.get().draft, '')
+  assert.equal(a.state.get().sending, false)
+})
+
+test('composer middleware passes ordinary drafts through and scopes a selection to the original parent', () => {
+  const { open, db, ctx } = setup()
+  let items
+  let dispose
+  const notices = []
+  const saved = { ...host }
+  host.openWorkspace = (_, options) => options.onClose
+  host.revealPane = () => {}
+  host.notify = (notice) => notices.push(notice.message)
+  try {
+    plugin.register({
+      ...ctx, i18n: { register() {}, t: key => key }, onEvent() {},
+      registerMany: entries => { items = Object.fromEntries(entries.map(e => [e.id, e.data])) },
+      onDispose: fn => { dispose = fn }
+    })
+    const plain = { text: '/sideways note', attachments: ['a'] }
+    assert.equal(items.side.handler(plain), plain)
+    assert.equal(items.side.handler({ text: '/side hello' }), null)
+    assert.equal([...db.values()][0].input, 'hello')
+    assert.equal(items.side.handler({ text: '/side overwrite' }), null)
+    assert.equal([...db.values()][0].input, 'hello')
+    const menu = items.selection.items({ selection: 'keep separate' })[0]
+    open('B')
+    menu.onSelect()
+    assert.deepEqual(notices, ['occupied', 'invalidRef'])
+    assert.equal(db.size, 1)
+    items.selection.items({ selection: 'B only' })[0].onSelect()
+    assert.equal(open('B').state.get().reference, 'B only')
+    dispose()
+    assert.equal(open('A').state.get().input, 'hello')
+  } finally {
+    for (const k of Object.keys(host)) if (!(k in saved)) delete host[k]
+    Object.assign(host, saved)
+  }
 })

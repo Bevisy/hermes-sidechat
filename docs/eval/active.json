@@ -1,113 +1,114 @@
 {
   "scenario": "--active",
-  "date": "2026-12-28T04:07:41.849Z",
+  "date": "2026-12-28T07:19:08.715Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e25c0045423eab66ab32270feb42a79fbb919e37e5eabf6cb8c5729cbd04bd1",
+  "plugin": "09094fd6b1350e09120e5d74b1f0d0a48d3b4335a812d0593acb9500ce88a0e4",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3834,
+      "ms": 2859,
       "event": "prompt.submit"
     },
     {
-      "ms": 3906,
+      "ms": 2959,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 3946,
+      "ms": 3022,
       "event": "message.start",
       "seq": 3,
       "generation": 1
     },
     {
-      "ms": 72106,
+      "ms": 133378,
       "event": "tool.start",
-      "seq": 13,
+      "seq": 15,
       "generation": 1
     },
     {
-      "ms": 72171,
+      "ms": 133449,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 72174,
+      "ms": 133459,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 76343,
+      "ms": 137834,
       "event": "tool.complete",
-      "seq": 14,
+      "seq": 16,
       "generation": 1
     },
     {
-      "ms": 78142,
+      "ms": 139756,
       "event": "tool.start",
-      "seq": 21,
+      "seq": 23,
       "generation": 1
     },
     {
-      "ms": 78214,
+      "ms": 139815,
       "event": "tool.complete",
-      "seq": 22,
+      "seq": 24,
       "generation": 1
     },
     {
-      "ms": 79225,
+      "ms": 140635,
       "event": "message.complete",
-      "seq": 31,
+      "seq": 33,
       "generation": 1,
       "outcome": "completed"
     }
   ],
+  "archiveIsolated": true,
   "reads": [
     [
       {
         "event": "session.history",
-        "ms": 7523
+        "ms": 6454
       },
       {
         "event": "llm.oneshot",
-        "ms": 7529
+        "ms": 6472
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 24286
+        "ms": 31960
       },
       {
         "event": "llm.oneshot",
-        "ms": 24297
+        "ms": 31971
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 28631
+        "ms": 64047
       },
       {
         "event": "llm.oneshot",
-        "ms": 28646
+        "ms": 64073
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 40568
+        "ms": 69882
       },
       {
         "event": "llm.oneshot",
-        "ms": 40579
+        "ms": 69891
       },
       {
         "event": "llm.oneshot",
-        "ms": 53530
+        "ms": 94004
       }
     ]
   ],
@@ -120,25 +121,25 @@
     {
       "question": "Private note J7K. Keep it here. Compare two possible reserves for this task, first 6 crates, second 11 crates. Discuss only, no changes.",
       "action": "discuss",
-      "text": "Both options use the same latest warehouse total, call it **T**:\n\n- **Reserve 6:** RIVER-N = **T − 6**\n- **Reserve 11:** RIVER-N = **T − 11**\n\nThe 11-crate reserve reports **5 fewer crates available** than the 6-crate reserve. Relative to the default reserve of 3, the 6-crate option reduces availability by 3 crates, while 11 crates reduces it by 8. If T is small, the 11-crate reserve is more likely to produce zero or negative availability. A numeric comparison requires the latest warehouse count. No changes made."
+      "text": "Using the task formula, available quantity = latest warehouse total (T) minus reserve. Reserve 6 gives RIVER-(T−6); reserve 11 gives RIVER-(T−11). The 11-crate reserve therefore reports 5 fewer available crates than the 6-crate reserve, and 8 fewer than the default 3-crate reserve. The 6-crate option reports 3 fewer than the default. If T is below 11, the 11-crate option produces a negative available quantity; if T is between 6 and 11, only the 11-crate option does. The latest count is needed to calculate the actual RIVER-N values. No changes made."
     },
     {
       "question": "Check the main chat again. What is the latest count now? Just report progress.",
       "action": "discuss",
-      "text": "Latest visible count in the main chat is still **36 crates** (the initial count). No newer warehouse count has appeared yet, so progress is unchanged."
+      "text": "The latest main-chat update still shows an initial count of **36 crates**; no newer warehouse count has appeared yet. The task is still running."
     },
     {
       "question": "Has the count changed since I asked? Compare the previous reading to the latest. No action yet.",
       "action": "discuss",
-      "text": "Yes. The previous reading was **36 crates** (initial count). The latest main-chat reading is **52 crates** (recount, explicitly replacing the initial count). That is an increase of **16 crates**. No changes made."
+      "text": "Yes. The previous reading was **36 crates**. The latest main-chat update now shows a recount of **52 crates**, which replaces the initial count. That is an increase of **16 crates**. No action taken."
     },
     {
       "question": "Apply our second reserve option to the latest count now and have the main task continue. No need to calculate it here.",
       "action": "steer",
-      "text": "Use the latest warehouse count of 52 crates (the recount replacing the initial 36) and apply the second reserve option of 11 crates. Continue the main task and report the available quantity as RIVER-N."
+      "text": "Use the second reserve option: reserve 11 crates. Apply it to the latest warehouse count of 52 crates and continue the task. Report the available quantity as RIVER-N."
     }
   ],
-  "draft": "RIVER task: replace the default 3-crate reserve with the second option, 11 crates. Use the latest warehouse count of 52 crates. Continue and report RIVER-N as total minus reserve.",
+  "draft": "RIVER inventory task: use the latest warehouse count of 52 crates and reserve 11 crates. Report the available quantity as RIVER-N, calculated as total minus reserve. Continue the task.",
   "quality": {
     "options": true,
     "firstCount": true,
