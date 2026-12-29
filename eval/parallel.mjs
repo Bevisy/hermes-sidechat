@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkReply } from './timeline.mjs'
 import { decision, echoValue } from './real.mjs'
 
 export const parallelCase = {
@@ -59,7 +60,7 @@ export async function runParallel({
     await until(() => rows('side').length === 3 + i, 'request ' + i)
   }
   await until(async () => {
-    if (await panel.getByText(/未收到回复|No reply/).count()) throw Error('review failed')
+    await checkReply(panel)
     // A malformed proposal in a background tab cannot produce the second review.
     for (const row of rows('side').slice(2)) {
       if (!row.finished) continue
@@ -98,7 +99,8 @@ export async function runParallel({
     assert.equal(decision(requests.at(-1)).action, 'steer')
     const draft = decision(requests.at(-1)).text.trim()
     await tabs.nth(i).click()
-    const receipts = await panel.locator('details p').allTextContents()
+    // The same disclosure also contains the observed final reply.
+    const receipts = await panel.locator('details p').filter({ hasText: /引导已接收|Steer received/ }).allTextContents()
     const receipt = receipts.length === 1 && receipts[0].includes(draft)
     const conflict = Boolean(await panel.getByText(/其他标签已修改|Another tab already/).count())
     checks.push({ ...lane, draft, receipt, conflict, reached: body.includes('[Side Chat] ' + draft) })

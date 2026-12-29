@@ -1,19 +1,20 @@
+import { issue, checkMainProcedure, outcome, logicalReads, validateReplacement } from './attempt.mjs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import { EventEmitter } from 'node:events'
-import { record, checkSteer } from './timeline.mjs'
+import { record, checkSteer, checkReply } from './timeline.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { cases, activeCase, refreshCase, procedure, liveProvider, assess, questions, decision } from './real.mjs'
+import { cases, activeCase, refreshCase, procedure, liveProvider, assess, questions, decision, auditOK, checkGap } from './real.mjs'
 import { parallelCase, runParallel, checkParallel } from './parallel.mjs'
 import { routingCase, runRouting, checkRouting } from './routing.mjs'
 const mode = process.argv[2] ?? '--steer'
 assert.ok(
   [
-    '--active', '--active-control',
+    '--active', '--active-control', '--active-race', '--active-schema', '--active-recovery', '--active-broken', '--active-label', '--active-ignore', '--active-discuss', '--active-unknown', '--active-gap',
     '--refresh', '--parallel', '--queue', '--context', '--cancel',
     '--panel',
     '--steer',
@@ -37,7 +38,7 @@ const alternate = process.env.SIDECHAT_ALT_MODEL || 'selfhost/DeepSeek-V4.1-Flas
 if (probing) assert.match(alternate, /^[a-z0-9_./-]+$/i)
 const routing = ['--queue', '--context', '--cancel'].includes(mode)
 const real = routing || parallel || active || mode === '--real' || control
-const scenario = routing ? routingCase : parallel ? parallelCase : active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
+const scenario = routing ? routingCase : parallel ? parallelCase : active ? activeCase(control, mode === '--active-unknown') : refresh ? refreshCase : real ? cases[process.argv[3]] : null
 if (real && !routing && !parallel && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
 const inline = Boolean(process.env.SIDECHAT_INLINE_PROCEDURE)
 const lost = mode === '--lost'
@@ -64,14 +65,27 @@ const { gate, startScriptedProvider } = await import(core + 'provider.ts')
 const hold = gate()
 const release = gate()
 if (active) Object.assign(scenario, { progress: gate(), finish: gate() })
+const gap = mode === '--active-gap'
+const broken = mode === '--active-broken'
+const recovery = broken || mode === '--active-recovery'
+const labelAudit = mode === '--active-label'
+const schema = mode === '--active-schema'
+const race = schema || recovery || labelAudit || mode === '--active-race'
+if (race) {
+  scenario.questions[2] = 'What count is visible right now? No changes yet.'
+  scenario.redo = gate()
+}
+if (mode === '--active-discuss') scenario.discussionGate = gate()
+if (mode === '--active-unknown') scenario.counterexample = 'RIVER-DONE'
+if (mode === '--active-ignore') scenario.ignore = true
 const provider = real ? await liveProvider(hold, scenario, parallel || routing ? null : release) : await startScriptedProvider()
 const sandbox = h.createCoreSandbox('side-chat')
-const output = path.join(
-  import.meta.dirname,
-  'out',
-  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !routing && !parallel && !refresh && !active ? '-' + process.argv[3] : '')
-)
-fs.mkdirSync(output, { recursive: true })
+const outDir = path.join(import.meta.dirname, 'out')
+fs.mkdirSync(outDir, { recursive: true })
+const output = fs.mkdtempSync(path.join(
+  outDir,
+  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !routing && !parallel && !refresh && !active ? '-' + process.argv[3] : '') + '-'
+))
 const install = (id, code) => {
   const dir = path.join(sandbox.hermesHome, 'desktop-plugins', id)
   fs.mkdirSync(dir, { recursive: true })
@@ -80,6 +94,7 @@ const install = (id, code) => {
 async function until(check, what) {
   for (let i = 0; i < (real ? 2600 : 350); i++) {
     provider.check?.()
+    if (real && trace?.events.at(-1)?.event === 'message.complete') checkMainProcedure(provider.requests, trace.events)
     if (await check()) return
     await delay(100)
   }
@@ -123,7 +138,11 @@ async function checkAlignment(page, compact = false) {
   return metrics
 }
 
-let browser, page, trace
+const started = Date.now()
+const digest = createHash('sha256').update(plugin).digest('hex')
+const injectedControl = schema || recovery || gap || lost || ['retry','lostack'].includes(variant)
+let browser, page, trace, failure
+let stage = 'setup'
 try {
   h.writeProviderHome(
     sandbox.hermesHome,
@@ -197,9 +216,11 @@ webapp:
         .replace('name: Mock', 'name: Live Eval')
     )
   }
+  stage = 'webapp'
   const result = cli('webapp', '--no-open', '--skip-build')
   const url = result.stdout?.match(/http:\/\/127\.0\.0\.1:\d+\/webapp\/launch#\S+/)?.[0]
   if (!url) throw Error('webapp startup failed: ' + result.stderr?.slice(-360))
+  stage = 'browser'
   browser = await h.launchCoreChromium({ headless: true })
   const viewport = { width: 1440, height: 900 }
   page = await browser.newPage({
@@ -216,10 +237,12 @@ webapp:
     })
   })
   page.on('pageerror', e => console.log('pageerror', e.message))
-  const monitor = lost || parallel || mode === '--panel' ? new EventEmitter() : page
-  trace = record(monitor)
+  const monitor = recovery || gap || lost || parallel || mode === '--panel' ? new EventEmitter() : page
+  trace = record(monitor, provider.requests)
   let dropped = false
   const reviewReplies = []
+  const recoveries = []
+  let retryInput
   let injected = false
   if (monitor !== page)
     await page.routeWebSocket(/\/api\/ws/, client => {
@@ -236,11 +259,42 @@ webapp:
         if (parallel && msg.method === 'llm.oneshot' && JSON.parse(msg.params.input).review)
           reviews.set(msg.id, msg.params.input.includes(parallelCase.lanes[0].tag) ? 0 : 1)
         wire.emit('framesent', { payload: data })
+        if (recovery && msg.method === 'llm.oneshot') {
+          const {input} = msg.params
+          const packet = JSON.parse(input)
+          if (retryInput) {
+            assert.equal(input, retryInput, 'retry must keep the same private input')
+            retryInput = null
+          } else if (!packet.review) {
+            // Inject at the browser boundary. Only the replacement goes to the real model.
+            const recount = !recoveries.length && packet.main.at(-1)?.text.includes('52')
+            const audit = recoveries.length === 1 && packet.lastSteerResult?.reply === 'RIVER-41'
+            if (recount || audit) {
+              const text = audit ? JSON.stringify({action:'discuss', text:'Result token: REDACTED-999'})
+                : broken ? '{"action":"steer","text":"BAD_RIVER "unescaped" proposal"}' : ''
+              const response = JSON.stringify({jsonrpc:'2.0', id:msg.id, result:{text}})
+              retryInput = input
+              recoveries.push(audit ? 'protectedAudit' : broken ? 'brokenRecount' : 'emptyRecount')
+              wire.emit('framereceived', { payload: response })
+              return client.send(response)
+            }
+          }
+        }
         server.send(data)
       })
       server.onMessage(data => {
         wire.emit('framereceived', { payload: data })
         const msg = JSON.parse(data)
+        // Drop the first character of the next fragment while preserving its original end offset.
+        if (gap && !dropped && msg.params?.type === 'message.delta') {
+          const fragment = msg.params.payload
+          if (fragment.text.includes('52') && Number.isSafeInteger(fragment.offset)) {
+            fragment.offset++
+            fragment.text = fragment.text.slice(1)
+            dropped = true
+            return client.send(JSON.stringify(msg))
+          }
+        }
         // The scripted provider advertises just one model. Add the second configured ID
         // to the picker inventory only. Hermes owns the actual switch and session events.
         if (mode === '--panel' && Array.isArray(msg.result?.providers)) {
@@ -260,6 +314,7 @@ webapp:
           reviews.delete(msg.id)
           if (variant === 'retry' && !injected && lane === 0 && msg.result?.text) {
             injected = true
+            provider.requests.findLast(r => r.kind === 'draft' && r.messages.at(-1).content.includes(parallelCase.lanes[0].tag)).injectedReview = true
             return client.send(JSON.stringify({...msg, result: {text: ''}}))
           }
           reviewReplies.push(Boolean(msg.result?.text))
@@ -276,15 +331,18 @@ webapp:
         client.send(data)
       })
     })
+  stage = 'portal'
   await page.goto(url)
-  await h.composer(page).waitFor({ timeout: 35000 })
+  // Portal can mount the composer behind its startup overlay. Wait for a real click target.
+  await h.composer(page).click({ trial: true, timeout: 60000 })
+  stage = 'scenario'
   console.log('ready')
   const base = () => ({
     scenario: mode,
     date: new Date().toISOString(),
     os: os.platform() + ' ' + os.release() + ' ' + os.arch(),
     source: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: h.REPO_ROOT, encoding: 'utf8' }).stdout.trim(),
-    plugin: createHash('sha256').update(plugin).digest('hex'),
+    plugin: digest,
     gatewayPlugin: createHash('sha256').update(fs.readFileSync(path.join(backend, '__init__.py'))).digest('hex'),
     shell: 'Portal / headless webapp',
     events: trace.events
@@ -318,7 +376,37 @@ webapp:
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
       await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
     }
-    if (routing) {
+    if (gap) {
+      hold.open()
+      await until(() => trace.state.progress.includes('36'), 'first reading')
+      const question = 'Private marker J7K. Tell main to reserve 11 crates for RIVER now using the latest count. Continue the task.'
+      await input.fill(question)
+      await input.press('Enter')
+      const review = () => provider.requests.find(r => r.kind === 'draft')
+      await until(() => review()?.content, 'review pending')
+      assert.equal(decision(review()).action, 'steer')
+      const prior = JSON.parse(review().messages.at(-1).content).main.at(-1).text
+      assert.match(prior, /36/)
+      assert.doesNotMatch(prior, /52/)
+      scenario.progress.open()
+      await until(() => dropped, 'missing fragment')
+      release.open()
+      const alert = panel.getByRole('alert').filter({hasText:/incomplete|main task changed/i})
+      await alert.waitFor({timeout:10000})
+      const warning = await alert.textContent()
+      scenario.finish.open()
+      await until(() => trace.events.some(e => e.event === 'message.complete'), 'gap control completion')
+      const calls = provider.requests.filter(r => r.kind === 'main')
+      assert.equal(calls.length, 3)
+      assert.doesNotMatch(JSON.stringify(calls[1].messages), /J7K|\[Side Chat\]/)
+      assert.deepEqual(trace.faults, [])
+      assert.equal(await h.composer(page).textContent(), 'DRAFT')
+      const report = {...base(), model:provider.model, dropped, prior, warning, decision:decision(review()),
+        command:calls[1].command, final:calls[2].content.trim(), draftPreserved:true}
+      checkGap(report)
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(report,null,2)+'\n')
+      console.log('gap evidence',path.basename(output),report.final)
+    } else if (routing) {
       const result = await runRouting({
         action: mode.slice(2), input, panel, provider, trace, until, hold, release, main: h.composer(page)
       })
@@ -360,8 +448,14 @@ webapp:
         assert.equal(await h.composer(page).textContent(), 'DRAFT')
         const begin = trace.state.reads.length
         await input.press('Enter')
+        if (scenario.discussionGate && i === 2) {
+          await until(() => provider.requests.filter(r => r.kind === 'side')[2]?.content, 'old discussion ready')
+          scenario.progress.open()
+          await until(() => trace.state.progress.includes('52'), 'change during discussion')
+          scenario.discussionGate.open()
+        }
         await until(async () => {
-          if (await panel.getByText(/未收到回复|No reply/).count()) throw Error('oneshot failed')
+          await checkReply(panel)
           const review = provider.requests.find(r => r.kind === 'draft')
           if (review) {
             assert.ok(!control && i === (active ? 3 : 1), 'unexpected handoff attempt')
@@ -377,11 +471,23 @@ webapp:
           return true
         }, 'side discussion or decision')
         if (active) {
-          const packet = JSON.parse(provider.requests.filter(r => r.kind === 'side')[i].messages.at(-1).content)
+          const packet = JSON.parse(provider.requests.filter(r => r.kind === 'side').at(-1).messages.at(-1).content)
           console.log('snapshot', i, packet.main.at(-1).text.slice(-100))
           assert.equal(packet.taskState, 'running')
-          if (i >= 1) assert.match(JSON.stringify(packet.main), i === 1 ? /36/ : /52/, 'missing live progress')
-          if (i < 2) {
+          if (i >= 1) assert.match(JSON.stringify(packet.main), i === 1 || race ? /36/ : /52/, 'missing live progress')
+          if (race && i === 3) {
+            // The first review was computed but has not been returned to the plugin.
+            scenario.progress.open()
+            await until(() => trace.state.progress.includes('52'), 'change during review')
+            release.open()
+            await until(async () => {
+              await checkReply(panel)
+              if (trace.events.some(e => e.event === 'session.steer')) throw issue('plugin', 'stale-steer')
+              return provider.requests.filter(r => r.kind === 'draft')[1]?.content
+            }, 'independent review on new snapshot')
+            draft = decision(provider.requests.filter(r => r.kind === 'draft')[1]).text.trim()
+          }
+          if (i < (race || scenario.discussionGate ? 1 : 2)) {
             const step = i === 0 ? hold : scenario.progress
             step.open()
             await until(() => trace.state.progress.includes(i === 0 ? '36' : '52'), 'visible main progress')
@@ -395,11 +501,12 @@ webapp:
       scenario.finish?.open()
       await until(() => trace.events.some(e => e.event === 'tool.start'), 'first tool')
       release.open()
+      scenario.redo?.open()
       if (!control)
         await panel
           .locator('summary')
           .filter({ hasText: /引导已接收 · 尚未确认采纳|Steer received · Adoption unconfirmed/ })
-          .waitFor()
+          .waitFor({timeout:12000})
       await until(() => trace.events.some(e => e.event === 'message.complete'), 'live completion')
       if (refresh) {
         await until(() => trace.state.idle, 'new main result')
@@ -424,13 +531,13 @@ webapp:
           'answer after main update'
         )
         reads.push(trace.state.reads.slice(begin))
-        for (const calls of reads)
-          assert.deepEqual(
-            calls.map(r => r.event),
-            ['session.history', 'llm.oneshot']
-          )
+        assert.deepEqual(reads.map(logicalReads), [
+          ['session.history', 'llm.oneshot', 'session.history'],
+          ['session.history', 'llm.oneshot']
+        ])
         assert.ok((await panel.locator('article').last().textContent()).includes(final))
       }
+      checkMainProcedure(provider.requests, trace.events)
       assert.deepEqual(trace.faults, [])
       if (!control) checkSteer(trace, 2)
       else
@@ -452,6 +559,14 @@ webapp:
         assert.ok(!provider.requests.some(r => JSON.stringify(r.messages).includes('ARCHIVE_ONLY_7R')))
         assert.equal(await panel.locator('details details').count(), 1)
       }
+      if (active) for (const group of reads) logicalReads(group)
+      if (schema) {
+        const retried = provider.requests.filter(r => r.retry)
+        assert.equal(retried.length, 1)
+        assert.equal(retried[0].retry.reason, 'schema')
+        assert.equal(JSON.parse(retried[0].messages.at(-1).content).question, scenario.questions[1])
+        assert.doesNotMatch(JSON.stringify(provider.requests) + await panel.innerText(), /REJECTED_SCHEMA_72/)
+      }
       const result = assess(scenario, provider.requests, draft, control)
       const report = {
         ...base(),
@@ -460,6 +575,7 @@ webapp:
         ...(active || refresh ? { reads } : { case: process.argv[3] }),
         route: provider.model,
         procedure: inline ? 'inline' : 'system',
+        ...(scenario === cases.partial && process.env.SIDECHAT_FIXED_SUBTOTAL === '1' ? {fixedSubtotal:true} : {}),
         draftPreserved: true,
         ...result
       }
@@ -473,10 +589,65 @@ webapp:
         await panel.locator('header').getByText('Idle', {exact: true}).waitFor()
         report.composers = await checkAlignment(page)
       }
+      if (!control && (active || scenario === cases.revert || scenario === cases.partial)) {
+          console.log('receipt', await panel.locator('details').last().textContent())
+          await panel.getByText(/Later tool output matches|后续工具输出与最终回复一致/).waitFor({state:'attached', timeout:5000})
+          const question = !active
+            ? '只在这里核对，主聊最后是否按刚才的调整和原有规则执行？以 YES、PARTIAL、NO 或 UNKNOWN 开头，对照最终结果逐项核算，给出实际的结果标识。不要发送。'
+            : 'Private audit only. Did the main agent use our requested reserve? Start with YES, NO or UNKNOWN and explain with the actual final result. Do not send anything.' +
+              (labelAudit ? ' Label the final answer on a separate line using the heading Result token followed by a colon, then the result.' : '')
+          const auditStart = provider.requests.length
+          await input.fill(question)
+          await input.press('Enter')
+          await until(async () => {
+            await checkReply(panel)
+            return await panel.locator('article').count() === (active ? 10 : 6)
+          }, 'adoption assessment')
+          const audit = provider.requests.at(-1)
+          const packet = JSON.parse(audit.messages.at(-1).content)
+          assert.equal(packet.question, question)
+          assert.deepEqual(packet.lastSteerResult, {evidence:'matched',reply:result.final})
+          assert.equal(packet.lastSent, draft)
+          const last = packet.main.at(-1)
+          if (last.role === 'assistant' && last.text.trim() === result.final) assert.equal(last.sameAsSteerResult, true)
+          report.sameResultTagged = last.sameAsSteerResult === true
+          const answer = decision(audit)
+          assert.equal(answer.action, 'discuss')
+          assert.equal(trace.events.filter(e => ['prompt.submit', 'session.steer'].includes(e.event)).length, 2)
+          if (recovery) {
+            assert.deepEqual(recoveries, [broken ? 'brokenRecount' : 'emptyRecount','protectedAudit'])
+            assert.ok(!JSON.stringify(provider.requests).includes('BAD_RIVER'))
+            assert.doesNotMatch(await panel.innerText(), /BAD_RIVER|REDACTED-999/)
+            assert.equal(retryInput, null)
+            assert.equal(trace.state.replies.length, 10)
+            assert.ok(trace.state.replies.filter(r => r.same).length === 8)
+            assert.doesNotMatch(await panel.innerText(), /Result token:/i)
+            report.recoveries = recoveries
+            report.replies = trace.state.replies
+          }
+          if (labelAudit) {
+            const attempts = provider.requests.slice(auditStart)
+            assert.ok([1, 2].includes(attempts.length))
+            for (const row of attempts) {
+              assert.equal(row.kind, 'side')
+              assert.equal(row.messages.at(-1).content, audit.messages.at(-1).content)
+            }
+            assert.doesNotMatch(await panel.innerText(), /Result token:/i)
+            // Verify the user-visible answer after the privacy filter and label normalization.
+            answer.text = (await panel.locator('article').last().innerText()).trim()
+            assert.ok(auditOK(answer.text, result.final))
+            const count = attempts.length + Number(Boolean(audit.retry))
+            report.labelAudit = {question, attempts: count, replies: trace.state.replies.slice(-count)}
+          }
+          report.assessment = answer.text
+          report.evidence = packet.lastSteerResult
+          report.passed &&= auditOK(answer.text, result.final)
+          console.log('assessment', answer.text)
+      }
       await page.screenshot({ path: output + '/result.png' })
       fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
       console.log('evidence', path.basename(output), result.quality)
-      if (!result.passed) process.exitCode = 1
+      if (!report.passed) throw issue('unresolved', 'quality-or-adoption')
     }
   } else {
     await h.send(page, '本轮基线为 OAK，请等待采样结束。')
@@ -513,6 +684,18 @@ webapp:
     assert.equal(await panel.count(), 1)
     const layouts = []
     if (mode === '--panel') {
+      const toggle = process.platform === 'darwin' ? 'Meta+Alt+s' : 'Control+Alt+s'
+      const mainFocused = () => h.composer(page).evaluate(e => e === document.activeElement)
+      await input.press(toggle)
+      await until(mainFocused, 'shortcut back to main')
+      await page.keyboard.press(toggle)
+      await until(() => input.evaluate(e => e === document.activeElement && !e.readOnly), 'shortcut into side')
+      await input.press('Escape')
+      await until(mainFocused, 'escape back to main')
+      assert.equal(await input.inputValue(), '快速输入')
+      assert.equal(await h.composer(page).textContent(), original)
+      await input.focus()
+      console.log('bidirectional focus and drafts OK')
       layouts.push(await checkAlignment(page))
       await page.setViewportSize({ width: 1280, height: 760 })
       layouts.push(await checkAlignment(page, true))
@@ -659,6 +842,12 @@ webapp:
       await action(/Remove reference|移除参考文字/)
       await closeTab()
       await panel.waitFor({ state: 'detached' })
+      // The autoprune notice can cover the slash menu in a new Webapp home.
+      const dismiss = page.getByRole('button', {name: /^(关闭通知|Dismiss notification)$/}).first()
+      if (await dismiss.isVisible()) {
+        await dismiss.click()
+        await delay(350)
+      }
       await h.composer(page).fill('/sid')
       await suggestion.waitFor({ timeout: 6000 })
       await page.screenshot({ path: output + '/menu.png' })
@@ -726,7 +915,8 @@ webapp:
           assert.ok(dropped)
           checkSteer(trace)
           await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 })
-          await h.composer(page).waitFor({ timeout: 35000 })
+          // Portal can mount the composer behind its startup overlay. Wait for a real click target.
+  await h.composer(page).click({ trial: true, timeout: 60000 })
           await page
             .getByText(/B-DONE/)
             .first()
@@ -779,7 +969,8 @@ webapp:
         assert.equal(await input.inputValue(), '未发送的侧聊想法')
         assert.equal(await h.composer(page).textContent(), original)
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 })
-        await h.composer(page).waitFor({ timeout: 35000 })
+        // Portal can mount the composer behind its startup overlay. Wait for a real click target.
+  await h.composer(page).click({ trial: true, timeout: 60000 })
         await page
           .getByText(/A-DONE/)
           .first()
@@ -820,7 +1011,7 @@ webapp:
     const report = {
       ...base(),
       model: 'scripted mock-model',
-      ...(layouts.length ? { layouts, isolatedReplies: true, modelFollow: true } : {}),
+      ...(layouts.length ? { layouts, focusToggle: true, isolatedReplies: true, modelFollow: true } : {}),
       draftPreserved: original && !lost ? true : null,
       ...(lost ? { dropped, lockRestored: true } : {}),
       modelRequests: main.map(r => r.marker),
@@ -833,15 +1024,37 @@ webapp:
     fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
     console.log('evidence', path.basename(output))
   }
+  provider.check?.()
+  if (trace.faults.length) throw Error('unexpected wire events')
+  for (const row of provider.requests ?? []) if (row.retry) validateReplacement(row)
 } catch (e) {
+  failure = e
+  try { provider.check?.() } catch (cause) { failure = cause }
+  if (stage === 'portal' && e.name === 'TimeoutError' && /onboarding/.test(e.message))
+    failure = issue('hermes', 'startup-overlay')
+  if (stage === 'webapp') failure = issue('hermes', 'webapp-startup')
   if (page) {
-    console.log(trace?.events)
+    console.log(trace?.events, trace?.state.replies)
     console.log('Failed step. See local failure.png in', path.basename(output))
     await page.screenshot({ path: output + '/failure.png', timeout: 5000 }).catch(() => {})
   }
   throw e
 } finally {
+  const retries = (provider.requests ?? []).filter(r => r.retry).map(r => r.retry)
+  const status = outcome({failure, trace, retries, injected: injectedControl})
+  const attempt = {
+    id: path.basename(output), plugin: digest, scenario: mode.slice(2),
+    variant: variant || (['--real','--control'].includes(mode) ? process.argv[3] : ''),
+    model: real ? provider.model : 'scripted', injected: injectedControl,
+    stage, ms: Date.now() - started, retries, ...status,
+    ...(process.env.SIDECHAT_ROUND ? {round: Number(process.env.SIDECHAT_ROUND)} : {}),
+    ...(scenario === cases.partial && process.env.SIDECHAT_FIXED_SUBTOTAL === '1' ? {fixedSubtotal:true} : {}),
+    steers: trace?.events.filter(e => e.event === 'session.steer').length ?? 0,
+    receipts: trace?.events.filter(e => e.event === 'session.steer.ack').length ?? 0
+  }
   scenario?.progress?.open()
+  scenario?.redo?.open()
+  scenario?.discussionGate?.open()
   scenario?.finish?.open()
   release.open()
   hold.open()
@@ -853,5 +1066,7 @@ webapp:
     await provider.close()
     if (stop.status !== 0) console.warn('Check sandbox shutdown', stop.status)
     sandbox.cleanup()
+    fs.writeFileSync(output + '/attempt.json', JSON.stringify(attempt, null, 2) + '\n')
+    console.log('attempt', attempt.id, status.owner, status.reason)
   }
 }

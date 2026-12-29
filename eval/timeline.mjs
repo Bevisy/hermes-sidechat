@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 
 // Correlate on one WebSocket. Export only relative times and non-content fields.
-export function record(page) {
+export function record(page, requests = []) {
   let origin, target
-  const state = { reads: [], progress: '', submissions: [] }
+  const state = { replies: [], reads: [], progress: '', submissions: [] }
   const events = []
   const faults = []
   const start = performance.now()
@@ -11,6 +11,8 @@ export function record(page) {
   page.on('websocket', socket => {
     if (!socket.url().includes('/api/ws')) return
     const pending = new Map()
+    const calls = new Map()
+    const observed = new WeakSet()
     socket.on('framesent', ({ payload }) => {
       let m
       try {
@@ -18,8 +20,10 @@ export function record(page) {
       } catch {
         return
       }
+      const read = { event: m.method, ms: Math.round(performance.now() - start) }
+      if (m.method === 'llm.oneshot') calls.set(m.id, { input: m.params.input, read })
       if (socket === origin && m.params?.session_id === target && ['session.history', 'llm.oneshot'].includes(m.method))
-        state.reads.push({ event: m.method, ms: Math.round(performance.now() - start) })
+        state.reads.push(read)
       if (['session.redirect', 'prompt.steer_queued', 'prompt.resume_queue', 'prompt.cancel'].includes(m.method))
         faults.push(m.method)
       if (!['session.interrupt', 'session.steer', 'prompt.submit'].includes(m.method)) return
@@ -43,6 +47,33 @@ export function record(page) {
         m = JSON.parse(payload)
       } catch {
         return
+      }
+      if (calls.has(m.id)) {
+        const { input, read } = calls.get(m.id)
+        calls.delete(m.id)
+        const row = requests.findLast(r => !observed.has(r) && r.messages.at(-1)?.content === input)
+        if (row) observed.add(row)
+        const text = m.result?.text
+        let shape
+        if (typeof text === 'string' && text.trim().startsWith('{')) {
+          try {
+            const value = JSON.parse(text)
+            shape = typeof value.text === 'string' && typeof value.action === 'string' &&
+              Object.keys(value).length === 2 ? 'pair' : 'schema'
+          } catch {
+            shape = 'syntax'
+          }
+        }
+        const reply = {
+          shape, finish: row?.finish, providerChars: row?.content?.length, gatewayChars: text?.length,
+          code: Number.isInteger(m.error?.code) ? m.error.code : undefined, same: typeof text === 'string' && row?.content?.trim() === text
+        }
+        if (m.error) {
+          if (/timeout|timed out/i.test(m.error.message)) reply.transient = 'timeout'
+          if (/oneshot_busy/i.test(m.error.message)) reply.transient = 'busy'
+        }
+        state.replies.push(reply)
+        if (row) Object.assign(row, { reply, read })
       }
       if (pending.has(m.id)) {
         const { method, text } = pending.get(m.id)
@@ -94,4 +125,11 @@ export function checkSteer({ events, faults }, toolCount = 1) {
   const generation = turn[1].generation
   assert.ok(Number.isInteger(generation))
   for (const e of turn.slice(1)) assert.equal(e.generation, generation)
+}
+
+export async function checkReply(panel) {
+  const issue = await panel.locator('[data-side-issue]').evaluateAll(nodes => nodes.map(n => n.dataset.sideIssue))
+  for (const key of issue)
+    if (['error','rpcError','emptyReply','protectedReply','invalidReply'].includes(key))
+      throw Error('Side Chat inference failed: ' + key)
 }

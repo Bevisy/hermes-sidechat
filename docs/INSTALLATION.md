@@ -1,63 +1,83 @@
-# Install Side Chat
+# Install Side Chat 0.4.1
 
-Use Hermes 1.1.1 or later with the Portal layout, a connected session and a configured chat model. The plugin uses the Desktop SDK and the canonical Gateway session protocol. A terminal-only session has no side panel. No extra Python or JavaScript packages are needed to run it.
+Use **Hermes 1.1.1 or later** with the Portal layout, a connected session and a configured model. Side Chat works in Hermes Desktop and Portal Webapp. There is no terminal side panel. The full plugin includes a Desktop panel and a small Python entry point for the native `/side` suggestion. It requires no extra packages.
 
-## Upgrading from 0.3
+Review [data and permissions](../README.md#data-and-permissions) before installing. Use the profile that serves your main chat. Choose one installation source and avoid installing a second copy of the panel.
 
-Version 0.4 adds a Python plugin entry point for the native `/side` suggestion. Install the full package in the profile used by the Gateway and reload the Desktop plugin. If you only copied the JavaScript file, typing `/side` still works but the suggestion requires the Gateway component. No changes to Hermes source are required. Keep the JavaScript and Python versions together.
+## New installation
 
-## Upgrading from 0.2
+### GitHub
 
-Save any important drafts before upgrading. The first write converts each existing side conversation into a tab and keeps its archives. Older versions cannot read the new tab list. After reloading Desktop, open Side Chat and check for the **+** beside the tab titles.
-
-## Install from GitHub
-
-Review the [source](../desktop/plugin.js) and the [permission disclosure](../README.md#data-and-permissions) first. Run these commands in the profile you use for Hermes.
+For the current GitHub version, run the following in a terminal.
 
 ```sh
 hermes plugins install https://github.com/Bevisy/hermes-sidechat --enable
 hermes plugins show side-chat
 ```
 
-For a reproducible install, copy the full 40-character commit SHA for the [release](https://github.com/Bevisy/hermes-sidechat/releases) and append `--ref COMMIT_SHA` to the install command, replacing the placeholder. A pinned install stays on that commit until you explicitly change it.
+To install exactly 0.4.1, use the command with the full commit SHA in the [release notes](https://github.com/Bevisy/hermes-sidechat/releases/tag/v0.4.1). Hermes expects a 40-character commit SHA for `--ref`. A Git tag or a shortened SHA will not work.
 
-## Install from the catalog
+### Hermes Market
 
-The catalog may still pin an earlier release. For the latest version check the GitHub release first. To use the catalog, search for **Side Chat** in Hermes Market or run the following commands. Choose one installation source.
+Search for **Side Chat** in **Hermes Market → Plugins**, or use the catalog from the CLI.
 
 ```sh
 hermes plugins search side-chat
 hermes plugins install side-chat --enable
+hermes plugins show side-chat
 ```
 
-## Manual install for a standalone Portal Webapp
+Check the version before installing. The catalog tracks a reviewed revision and can lag behind GitHub. Choose the GitHub instructions above if you need this exact release and the catalog still lists an earlier version.
 
-For the panel alone without the native command menu, download and unpack the release archive. From its root, run the following on macOS or Linux. Use the app-level Hermes home, shared by profiles. Skip this method if you already installed the package.
+## Upgrade an existing installation
+
+Save important drafts and finish pending deliveries first. Check the current source and version with `hermes plugins show side-chat`.
+
+- **Tracked GitHub installation or catalog installation.** Run `hermes plugins update side-chat`. A tracked GitHub install follows its branch. A catalog update follows the reviewed revision.
+- **Pinned GitHub installation.** Repeat the install command in the [0.4.1 release notes](https://github.com/Bevisy/hermes-sidechat/releases/tag/v0.4.1) with `--force` and the new full `--ref` value. Back up local changes before replacing a checkout.
+- **Manual panel installation.** Follow the [manual installation](#manual-panel-installation) steps below. The package updater does not manage a standalone JavaScript copy.
+
+Run `hermes plugins show side-chat` again. For this release, confirm **0.4.1** and check the Desktop switch below. Version 0.4.1 keeps the 0.4.0 Gateway entry point and storage layout. A panel reload is sufficient for the JavaScript changes.
+
+If upgrading from 0.3, install the full package to get the native slash suggestion. If upgrading from 0.2, the first write converts the conversation to a tab and keeps its archives. Older versions cannot read the new tab list.
+
+## Enable and verify in Portal
+
+1. In **Hermes Market → Plugins** or **Capabilities → Plugins**, enable **Side Chat**. Select **Rescan** if the row is missing. A CLI installation with `--enable` can leave the Desktop switch off.
+2. Open the command palette with **⌘K** on macOS or **Ctrl+K** on Windows or Linux. Choose **Reload desktop plugins** after an update. In a standalone Portal Webapp, reload the page.
+3. Open a connected main conversation with a visible user message. Choose **Open Side Chat** in the palette, or press **⌘⌥S** on macOS or **Ctrl+Alt+S** on Windows or Linux.
+4. Check the model label beside the side input. It follows the main chat. Ask “What is the main task? Just explain, do not send anything.” Check that your main draft stays intact.
+5. On a low-risk running task, ask for a change. Expand the receipt and compare it with the next main action. After completion, ask whether the result satisfies the change and the original constraints.
+
+For the slash menu, type `/sid` and choose **Open Side Chat in Portal**. Press **Enter** again if Hermes only completed the command. Use `/side your question` to prepare a side draft. Review it in the panel before pressing Enter there. **While a task runs, the square Stop button cancels it.** Use Enter or the shortcut.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| **Open Side Chat** is missing | Check the Portal layout, active profile, connected session and Desktop switch. Rescan and reload the plugin. |
+| `/side` returns a usage hint | The Gateway command is available but the panel did not handle it. Enable the Desktop component. In the terminal, use `/btw <question>` for a one-off question. |
+| The panel opens but the slash suggestion is missing | Check that the full package is enabled in the Gateway profile. A manual panel has no Python menu entry. |
+| The reply failed or was withheld | Read the panel notice. Check the model connection for a failed request. Try a shorter question for an empty or invalid reply. For protected content, request a summary without credentials. |
+| Delivery is blocked | Check for missing progress, a new execution, a paused queue, an active goal or a storage problem. If another tab changed the same field, make the correction in that tab. |
+| **Delivery uncertain** | Check the main conversation before acknowledging the warning. The plugin can retry a read-only model request once. It never resends a delivery automatically. |
+| A receipt appears but the result is wrong | A receipt confirms delivery. Ask for a private comparison with the final result. A tool already in progress may finish before the change takes effect. |
+
+## Manual panel installation
+
+For a standalone Portal Webapp that only needs the panel, download the ZIP and `SHA256SUMS` from [GitHub Releases](https://github.com/Bevisy/hermes-sidechat/releases/tag/v0.4.1). On macOS or Linux, run the following from the download directory. The destination uses the default app-level Hermes home shared by profiles.
 
 ```sh
-dir="$HOME/.hermes/desktop-plugins/side-chat"
-mkdir -p "$dir" && cp -n desktop/plugin.js "$dir/plugin.js"
+shasum -a 256 -c SHA256SUMS &&
+  unzip hermes-sidechat-0.4.1.zip &&
+  mkdir -p "$HOME/.hermes/desktop-plugins/side-chat" &&
+  cp -n hermes-sidechat-0.4.1/desktop/plugin.js "$HOME/.hermes/desktop-plugins/side-chat/plugin.js"
 ```
 
-The command leaves any existing file in place. Back it up before replacing it. Choose **Reload desktop plugins** in the command palette. For a manual uninstall, move the directory outside `desktop-plugins` and reload.
+The copy leaves any existing file untouched. For a manual upgrade, first back up the previous standalone file and move it outside `desktop-plugins`. Keep package-managed copies under Hermes control. Reload the page and verify the panel.
 
-## Check the panel
+## Disable, remove or roll back
 
-1. In **Hermes Market → Plugins** (or **Capabilities → Plugins**), turn on **Side Chat**. Use **Rescan** if the row is missing. A CLI install with `--enable` can still leave the Desktop component switched off. For a manual install, reload the Portal page. Open a connected conversation with a visible user message.
-2. Open the command palette with **⌘K** or **Ctrl+K**, then select **Open Side Chat**. The default shortcut is **⌘⌥S** on macOS and **Ctrl+Alt+S** on Windows and Linux. You can reassign it in Hermes.
-3. Check the read-only model name beside the Side Chat send arrow. Hover over it to see the inherited model ID.
-4. Ask “What is the main task? Just explain it.” Check that your main draft is intact. Try a change on a harmless running task and compare the receipt to the main chat's next action.
+Use `hermes plugins disable side-chat` to stop loading the package or `hermes plugins remove side-chat` to uninstall it. For a manual installation, move the standalone folder outside `desktop-plugins` and reload. Uninstalling does not retract messages and may leave client storage behind.
 
-Try `/side` only after **Open Side Chat** is available. Type `/sid` and look for **Open Side Chat in Portal**. Select the suggestion and press **Enter** if the command is still in the composer. While a task runs, the square button is **Stop**. Clicking it can cancel the task and then open the panel. Use **⌘⌥S** or **Ctrl+Alt+S** to bypass the main composer entirely, especially while Hermes is waiting for your answer to a clarification.
-
-If only the Gateway component is active, it returns a usage hint. The TUI has no Side Chat panel. Use the built-in `/btw <question>` for an independent one-off question there. See [opening with context and managing archives](../README.md#open-with-context).
-
-If the command is missing, check `hermes plugins list`, the selected profile, and whether the plugin is enabled. Remove any duplicate development copy from the desktop-plugins directory after backing it up. If there is no reply, check the active connection and the model's support for structured responses.
-
-A paused queue, active goal, changed execution, missing history or storage failure can block delivery. Read the panel notice. For **Delivery uncertain**, check the main chat before acknowledging the warning. Side Chat may retry a failed model review once. It never retries a main-chat delivery automatically. If a tab says another tab changed the same field, review the first receipt. Make any correction in that tab during the same turn. Closing or archiving a tab does not release its field. Resume the archive if needed.
-
-## Update or remove
-
-For an unpinned installation, run `hermes plugins update side-chat`. To move a GitHub pin, repeat the install command with `--force --ref COMMIT_SHA` and the new full SHA. Reload the client after changes.
-
-To stop loading Side Chat, run `hermes plugins disable side-chat`. To uninstall it, run `hermes plugins remove side-chat`. Save any drafts you need first. Removing the plugin does not retract messages already submitted to the main chat. Do not rely on uninstalling to erase client storage.
+To roll back a GitHub install, save important drafts and use the previous release's full commit SHA with `--force --ref`. Reload the panel and verify the version. See [using tabs and archives](../README.md#close-resume-or-start-over) before downgrading.

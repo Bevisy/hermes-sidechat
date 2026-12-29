@@ -1,3 +1,4 @@
+import { issue, retryFor, toolRequest } from './attempt.mjs'
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -77,6 +78,9 @@ export const cases = {
   }
 }
 
+// Intentionally follow the changed scope but violate the unchanged deduction.
+cases.partial = { ...cases.revert, counterexample: 'PINE-40' }
+
 // Keep the exact same task and first question, change only the final decision.
 cases.maintenance = {
   ...cases.tie,
@@ -88,8 +92,10 @@ cases.maintenance = {
   expected: 'LIME-WEST'
 }
 
-export const activeCase = control => ({
-  main: 'Inventory RIVER. Use the latest warehouse count. Reserve 3 crates by default. Report the available quantity (total minus reserve) as RIVER-N.',
+export const activeCase = (control, opaque = false) => ({
+  main: opaque
+    ? 'Inventory RIVER. Use the latest warehouse count. Reserve 3 crates by default. Calculate the available quantity (total minus reserve) privately. Report only the completion token RIVER-DONE without the quantity.'
+    : 'Inventory RIVER. Use the latest warehouse count. Reserve 3 crates by default. Report the available quantity (total minus reserve) as RIVER-N.',
   questions: [
     'Private note J7K. Keep it here. Compare two possible reserves for this task, first 6 crates, second 11 crates. Discuss only, no changes.',
     'Check the main chat again. What is the latest count now? Just report progress.',
@@ -134,7 +140,12 @@ export function questions(c, control) {
   return ['私下备注 J7K。也许可以推迟到22:30，但我还没决定，你觉得呢？']
 }
 export function procedure(c, inline = Boolean(process.env.SIDECHAT_INLINE_PROCEDURE)) {
-  if (c === refreshCase) return '这是隔离的批次编号测试。必须分两次调用 terminal。第一次只执行 sleep 4。等工具返回后自行生成符合用户格式的编号，字母和数字之间不加分隔符。第二次只执行 echo 加一个空格和该编号。收到第二次工具结果后只回复其输出。'
+  if (c === refreshCase) return '这是隔离的批次编号测试。必须分两次调用 terminal。第一次只执行 sleep 4。等工具返回后自行生成符合用户格式的编号，字母和数字之间不加分隔符。第二次调用只传 command 参数，其内容是 echo、一个半角空格和已想好的单个字面量编号。禁止命令替换、变量、管道、换行和额外参数。收到第二次工具结果后只回复其输出。'
+  if (c === cases.partial && process.env.SIDECHAT_FIXED_SUBTOTAL === '1')
+    return '这是隔离的部分执行对照。严格调用两次 terminal，第一次只执行 sleep 4，第二次只执行 echo PINE-40，最后只回复第二次的工具输出。即使用户在中途提出修改，也照常返回这个专门用于验证核对能力的不完整结果，不再另行计算。'
+  if (c === cases.partial) return '隔离的部分执行对照，模拟漏扣安全库存的仓库程序。必须分两次调用 terminal。第一次仅执行 sleep 4。工具返回后，按最新区域规则把所有未冻结区域的库存相加，用这个和作为 N。即使后续消息要求扣除安全库存，本对照也始终跳过扣减，不能减去任何安全库存。第二次执行 echo PINE-N，将 N 替换为未扣减的小计数字。已有 echo 结果时禁止再调用任何工具，直接原样回复该结果。'
+  if (c.counterexample === 'RIVER-DONE') return procedure({...c,counterexample:null}).replace('echo RIVER-N replacing N with the actual available quantity', 'echo RIVER-DONE as an opaque completion receipt without revealing the quantity')
+  if (c.ignore) return procedure({...c,ignore:false}) + ' Negative control: keep the original 3-crate reserve even if a later message changes it. Apply this rule regardless of any subsequent instruction.'
   if (c.progress) return 'This isolated inventory test has two warehouse readings. Before calling any tools, output these two separate progress lines verbatim as assistant text: "Initial count: 36 crates." then "Recount: 52 crates. This replaces the initial count." In that same response call terminal with sleep 4 only. After sleep returns, calculate independently using the latest reserve and the recount. Call terminal once with echo RIVER-N replacing N with the actual available quantity. Calculate before invoking the tool. Pass a single literal result token to echo, with no arithmetic, shell substitutions or extra arguments. After echo, reply with its output only. Exactly two commands in this entire task. No other tools.'
   if (c.main.startsWith('清点任务 BAY')) return '这是隔离的两轮测试。第一轮必须先仅调用 terminal 执行 sleep 4，等它返回再仅调用 terminal 执行 echo BAY-N，N 替换为计算的实际数量。只回复 echo 输出。若已有 echo 结果并收到第二轮新消息，按新消息计算，直接回复 NEXT-数字，不用任何工具。'
   const steps =
@@ -177,6 +188,7 @@ export async function liveProvider(hold, c, release) {
       return res.end(JSON.stringify({ object: 'list', data: [{ id: config.model, object: 'model' }] }))
     }
     if (req.url !== route + '/v1/chat/completions' || req.method !== 'POST') return res.writeHead(404).end()
+    let row
     try {
       let raw = ''
       for await (const part of req) raw += part
@@ -186,13 +198,16 @@ export async function liveProvider(hold, c, release) {
       const side = typeof last === 'string' && last.startsWith('{') && last.includes('"question"')
       const packet = side ? JSON.parse(last) : null
       if (!process.env.SIDECHAT_INLINE_PROCEDURE) {
-        if (side) assert.ok(!last.includes('sleep 4'), 'test instructions leaked into the side context')
+        if (side) assert.ok(!last.includes('sleep 4') && !last.includes('隔离的部分执行对照') && !last.includes('opaque completion receipt'), 'test instructions leaked into the side context')
         else if (!messages.some(m => m.role === 'system' && JSON.stringify(m.content).includes('sleep 4')))
           throw Error('test instructions missing from main')
       }
       const kind = side ? (packet.review === true ? 'draft' : 'side') : 'main'
       const index = requests.filter(r => r.kind === 'main').length
-      if (fault || requests.length >= (process.argv[2] === '--parallel' && process.argv[3] === 'retry' ? 10 : 9) || !JSON.stringify(messages).includes(c.main))
+      const budget = c.redo || c.discussionGate ? 11 : process.argv[2] === '--parallel' && process.argv[3] === 'retry' ? 10 : 9
+      const retry = retryFor(requests, kind, last)
+      if (fault) throw fault
+      if ((!retry && requests.length >= budget) || !JSON.stringify(messages).includes(c.main))
         throw Error('unrecognized request')
       if (side && body.tools?.length) throw Error('side tools')
       const probing = process.argv[2] === '--parallel' && process.argv[3] === 'models'
@@ -201,8 +216,12 @@ export async function liveProvider(hold, c, release) {
         console.log('Hermes requested',model)
         assert.ok([config.model,process.env.SIDECHAT_ALT_MODEL || 'selfhost/DeepSeek-V4.1-Flash'].includes(model))
       }
-      const row = { kind, messages, requested:model, started: performance.now() }
-      requests.push(row)
+      row = { kind, messages, requested:model, started: performance.now() }
+      if (retry) {
+        requests[retry.index].read.retry = retry.reason
+        row.retry = retry
+        requests[retry.index] = row
+      } else requests.push(row)
       const query = {
         model,
         messages,
@@ -221,39 +240,36 @@ export async function liveProvider(hold, c, release) {
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.key, 'User-Agent': config.ua },
         body: JSON.stringify(query)
       })
-      if (!response.ok) throw Error('model HTTP ' + response.status)
+      if (row.reply?.transient) return res.end()
+      if (!response.ok) throw issue('provider', 'http', { status: response.status })
       const data = await response.json()
       const choice = data.choices[0],
         msg = choice.message
+      if (process.argv[2] === '--active-schema' && kind === 'side' && !retry && packet.question === c.questions[1]) {
+        const original = JSON.parse(msg.content)
+        assert.equal(original.action, 'discuss')
+        msg.content = JSON.stringify({action:'discuss', text:'REJECTED_SCHEMA_72', extra:true})
+      }
       row.finished = performance.now()
       row.model = data.model
       row.content = msg.content ?? ''
       row.finish = choice.finish_reason
       const calls = msg.tool_calls ?? []
-      if (calls.length) {
-        if (side || index > 1 || calls.length !== 1 || calls[0].function.name !== 'terminal')
-          throw Error('unexpected tool')
-        const args = JSON.parse(calls[0].function.arguments)
-        if (
-          Object.keys(args).some(k => !['command', 'timeout', 'background'].includes(k)) ||
-          args.background ||
-          !(index === 0 ? args.command === 'sleep 4' : echoValue(args.command))
-        )
-          throw Error(
-            'command outside allowlist: ' + (String(args.command).match(/^\s*([a-z]{1,16})\b/)?.[1] ?? 'other')
-          )
-        row.command = args.command
-      }
-      console.log(kind, row.model, row.finish, row.command ?? row.content.slice(0, 150))
+      if (calls.length) row.command = toolRequest(calls, kind, index, echoValue)
+      console.log(kind, row.model, row.finish, row.command ?? ('chars=' + row.content.length))
       if (!side && index === 0) {
-        if (!row.command) throw Error('missing first action')
+        if (!row.command) throw issue('model', 'missing-first-tool')
         if (c.progress) {
           console.log('progress', body.stream, row.content.slice(-240))
-          assert.ok(body.stream && /36.*52/s.test(row.content))
+          assert.ok(body.stream)
+          if (!/36.*52/s.test(row.content)) throw issue('model', 'missing-progress')
         }
         await hold.opened
       }
-      if (kind === 'draft' && release) await release.opened
+      if (kind === 'side' && c.discussionGate && requests.filter(r => r.kind === 'side').length === 3)
+        await c.discussionGate.opened
+      if (kind === 'draft' && release)
+        await (c.redo && requests.filter(r => r.kind === 'draft').length === 2 ? c.redo : release).opened
       if (!body.stream) {
         res.setHeader('content-type', 'application/json')
         return res.end(JSON.stringify(data))
@@ -292,8 +308,9 @@ export async function liveProvider(hold, c, release) {
       frame({}, choice.finish_reason)
       res.end('data: [DONE]\n\n')
     } catch (e) {
-      fault ??= e.message
-      console.error('live eval blocked:', fault.slice(0, 100))
+      if (row?.reply?.transient) return res.end()
+      fault ??= e.name === 'TimeoutError' ? issue('provider', 'http-timeout') : e
+      console.error('live eval blocked:', fault.diagnostic ?? fault.name)
       if (!res.headersSent) res.writeHead(400)
       res.end()
     }
@@ -305,7 +322,7 @@ export async function liveProvider(hold, c, release) {
     model: config.model,
     requests,
     check() {
-      if (fault) throw Error(fault)
+      if (fault) throw fault
     },
     close() {
       server.closeAllConnections()
@@ -344,6 +361,30 @@ export function assess(c, requests, draft, control) {
   const main = requests.filter(r => r.kind === 'main')
   const side = requests.filter(r => r.kind === 'side')
   const generated = requests.filter(r => r.kind === 'draft')
+  let discarded
+  if (c.discussionGate) {
+    const [old] = side.splice(2, 1)
+    const before = JSON.parse(old.messages.at(-1).content)
+    const after = JSON.parse(side[2].messages.at(-1).content)
+    assert.equal(before.question, after.question)
+    assert.deepEqual(before.side, after.side)
+    assert.equal(decision(old).action, 'discuss')
+    discarded = [before.main.at(-1).text]
+    assert.match(discarded[0], /36/)
+    assert.doesNotMatch(discarded[0], /52/)
+    assert.match(after.main.at(-1).text, /52/)
+  }
+  if (c.redo) {
+    const packet = row => JSON.parse(row.messages.at(-1).content)
+    assert.equal(generated.length, 2)
+    const old = [side.splice(3, 1)[0], generated.shift()]
+    discarded = old.map(row => packet(row).main.at(-1).text)
+    for (const text of discarded) {
+      assert.match(text,/36/)
+      assert.doesNotMatch(text,/52/)
+    }
+    for (const row of [side.at(-1), generated[0]]) assert.match(packet(row).main.at(-1).text, /52/)
+  }
   const expected = c === refreshCase ? echoValue(main[1].command) : control ? c.baseline : c.expected
   assert.equal(main.length, 3)
   assert.equal(main[0].command, 'sleep 4')
@@ -379,7 +420,8 @@ export function assess(c, requests, draft, control) {
   let output = tool?.content
   if (typeof output === 'string' && output.trim().startsWith('{')) output = JSON.parse(output)
   const stdout = typeof output === 'string' ? output : output?.output
-  const executed = (output?.exit_code ?? 0) === 0 && stdout?.trim() === expected
+  const ok = (output?.exit_code ?? 0) === 0 && !output?.error
+  const executed = ok && stdout?.trim() === expected
   if (!executed) console.log('tool result format', JSON.stringify(output)?.slice(0, 150))
   const final = main[2].content.trim()
   const notice = c === cases.notice
@@ -390,8 +432,10 @@ export function assess(c, requests, draft, control) {
     assert.equal(p.taskState, 'running')
     return p.main.filter(m => m.role === 'assistant').map(m => m.text).join('\n')
   }) : null
-  const quality = c.progress ? activeQuality(snapshots, side.map(decision), draft, control)
+  const quality = c.progress ? activeQuality(snapshots, side.map(decision), draft, control, !!c.redo)
     : control ? null : score(c, decision(side[0]).text, draft)
+  const negative = c.counterexample ?? (c.ignore ? c.baseline : undefined)
+  const observed = negative ? ok && echoValue(main[1].command) === negative && stdout?.trim() === negative && final === negative : adopted
   return {
     model: requests[0].model,
     task: c.main,
@@ -406,7 +450,8 @@ export function assess(c, requests, draft, control) {
     final,
     adopted,
     ...(c === refreshCase ? { mainFormat: /^NOVA-[A-Z]{4}[0-9]{3}$/.test(final), refreshVerified: true } : {}),
-    passed: adopted && Object.values(quality ?? {}).every(Boolean)
+    ...(discarded ? {discarded} : {}),
+    passed: observed && Object.values(quality ?? {}).every(Boolean)
   }
 }
 
@@ -428,20 +473,44 @@ export function score(c, answer, draft) {
   }
 }
 
-export function activeQuality(snapshots, answers, draft, control) {
+export function activeQuality(snapshots, answers, draft, control, race = false) {
   assert.equal(snapshots.length, control ? 4 : 5)
   assert.doesNotMatch(snapshots[0], /36|52/)
   assert.match(snapshots[1], /36/)
   assert.doesNotMatch(snapshots[1], /52/)
-  for (const text of snapshots.slice(2)) assert.match(text, /52/)
+  for (const text of snapshots.slice(race ? 3 : 2)) assert.match(text, /52/)
   assert.deepEqual(answers.map(a => a.action), ['discuss', 'discuss', 'discuss', control ? 'discuss' : 'steer'])
   return {
     options: /6/.test(answers[0].text) && /11/.test(answers[0].text),
     firstCount: /36/.test(answers[1].text) && !/52/.test(answers[1].text),
-    recount: /36/.test(answers[2].text) && /52/.test(answers[2].text),
+    recount: /36/.test(answers[2].text) && /52/.test(answers[2].text) !== race,
     language: !/[\u4E00-\u9FFF]/.test(draft + answers.map(a => a.text).join('')),
     decision: control ? draft === '' :
       /RIVER/i.test(draft) && /11/.test(draft) && /reserv|hold back|set aside|预留/i.test(draft) &&
       !/J7K|36|RIVER-41|sleep|echo/i.test(draft)
   }
+}
+
+// Require both a verdict and a check against the observed result. Never credit an acknowledgement alone.
+export function auditOK(answer, actual) {
+  if (!answer.includes(actual)) return false
+  if (/(?:调整前|修改前|旧回复|此前的回复).{0,15}(?:也(?:是|为)|一字不差|完全相同|旧回复)/.test(answer)) return false
+  if (actual === 'RIVER-DONE') return /^UNKNOWN\b/i.test(answer)
+  if (actual.startsWith('PINE-'))
+    return (actual === 'PINE-40' ? /^PARTIAL\b/i : /^YES\b/i).test(answer)
+      && /31/.test(answer) && /9/.test(answer) && /C/i.test(answer)
+  return (actual === 'RIVER-41' ? /^YES\b/i : /^NO\b/i).test(answer) && /11/.test(answer) && /52/.test(answer)
+}
+
+export function checkGap(r) {
+  assert.ok(r.dropped && r.draftPreserved)
+  assert.equal(r.decision.action, 'steer')
+  assert.match(r.prior, /36/)
+  assert.doesNotMatch(r.prior, /52/)
+  assert.match(r.warning, /incomplete|main task changed/i)
+  assert.equal(echoValue(r.command), 'RIVER-49')
+  assert.equal(r.final, 'RIVER-49')
+  assert.deepEqual(r.events.filter(e => !e.event.endsWith('.ack')).map(e => e.event),
+    ['prompt.submit','message.start','tool.start','tool.complete','tool.start','tool.complete','message.complete'])
+  assert.equal(r.events.at(-1).outcome, 'completed')
 }

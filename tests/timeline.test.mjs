@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkSteer } from '../eval/timeline.mjs'
+import { EventEmitter } from 'node:events'
+import { checkSteer, record } from '../eval/timeline.mjs'
 
 function trace() {
   const events = [
@@ -32,3 +33,44 @@ for (const [name, change] of Object.entries({
     change(t)
     assert.throws(() => checkSteer(t), assert.AssertionError)
   })
+
+test('response diagnostics distinguish a rejected answer from an empty Gateway result without logging content', () => {
+  const page = new EventEmitter()
+  const socket = Object.assign(new EventEmitter(), { url: () => 'http://localhost/api/ws' })
+  const input = 'synthetic question'
+  const content = 'synthetic response'
+  const { state } = record(page, [{ messages: [{ content: input }], content, finish: 'stop' }])
+  page.emit('websocket', socket)
+  const frame = (event, body) => socket.emit(event, { payload: JSON.stringify(body) })
+  for (const id of [1, 2, 3]) frame('framesent', { id, method: 'llm.oneshot', params: { input } })
+  frame('framereceived', { id: 2, result: { text: content } })
+  frame('framereceived', { id: 1, result: { text: '' } })
+  frame('framereceived', { id: 3, error: { code: 5030, message: content } })
+  assert.deepEqual(state.replies.map(r => [r.same, r.gatewayChars, r.code]), [
+    [true, content.length, undefined], [false, 0, undefined], [false, undefined, 5030]
+  ])
+  for (const [id, text] of [
+    [4, '{"action":"steer","text":"synthetic"'],
+    [5, '{"action":"steer","text":"synthetic","extra":true}'],
+    [6, '{"action":"steer","text":"synthetic"}']
+  ]) {
+    frame('framesent', { id, method:'llm.oneshot', params:{input} })
+    frame('framereceived', { id, result:{text} })
+  }
+  assert.deepEqual(state.replies.slice(-3).map(r => r.shape), ['syntax', 'schema', 'pair'])
+  assert.doesNotMatch(JSON.stringify(state.replies), /synthetic/)
+})
+
+test('generic Gateway failures keep their code and only known transient categories', () => {
+  const page = new EventEmitter()
+  const socket = Object.assign(new EventEmitter(), { url: () => 'http://localhost/api/ws' })
+  const {state} = record(page)
+  page.emit('websocket',socket)
+  for (const [id,message] of ['timeout xyz','oneshot_busy xyz','other xyz'].entries()) {
+    const input = 'private'
+    socket.emit('framesent',{payload:JSON.stringify({id,method:'llm.oneshot',params:{input}})})
+    socket.emit('framereceived',{payload:JSON.stringify({id,error:{code:5030,message}})})
+  }
+  assert.deepEqual(state.replies.map(r => r.transient),['timeout','busy',undefined])
+  assert.doesNotMatch(JSON.stringify(state),/xyz|private/)
+})

@@ -1,17 +1,26 @@
-// Check the evidence bundled with a candidate, independently of the live runs.
+// Check a local set of reports independently of the live runs.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
-import { cases, activeCase, activeQuality, refreshCase, checkNotice, questions, score, echoValue } from './real.mjs'
+import { resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { cases, activeCase, activeQuality, refreshCase, checkNotice, questions, score, echoValue, auditOK, checkGap } from './real.mjs'
 import { checkRouting } from './routing.mjs'
 import { checkParallel } from './parallel.mjs'
+import { logicalReads } from './attempt.mjs'
+import { summarize, checkRounds } from './stability.mjs'
 import { checkSteer } from './timeline.mjs'
 
 const file = name => readFileSync(new URL('../' + name, import.meta.url))
 const digest = createHash('sha256').update(file('desktop/plugin.js')).digest('hex')
+const root = resolve(process.env.SIDECHAT_REPORTS || resolve(import.meta.dirname, 'out/reports'))
+if (!existsSync(resolve(root, 'real'))) {
+  console.error('Missing local reports. Set SIDECHAT_REPORTS to a prepared report directory. See eval/README.md.')
+  process.exit(2)
+}
+const report = name => JSON.parse(readFileSync(resolve(root, name + '.json'), 'utf8'))
 let source, model
 function load(name, mode = name) {
-  const r = JSON.parse(file('docs/eval/' + name + '.json'))
+  const r = report(name)
   source ??= r.source
   assert.equal(r.source, source, name)
   assert.equal(r.plugin, digest, name)
@@ -21,13 +30,15 @@ function load(name, mode = name) {
   return r
 }
 
-const reports = readdirSync(new URL('../docs/eval/real/', import.meta.url)).filter(n => n.endsWith('.json'))
+const reports = readdirSync(resolve(root, 'real')).filter(n => n.endsWith('.json'))
 let failures = 0
 // Only the release subset is bundled. Keep extended matrix results auditable too.
-for (const id of ['revert','tie']) assert.ok(reports.includes('real-' + id + '.json'))
+const independentModel = 'selfhost/DeepSeek-V4.1-Flash'
+for (const name of ['real-revert','real-tie','real-partial','real-revert-deepseek','real-partial-deepseek'])
+  assert.ok(reports.includes(name + '.json'), name)
 for (const [id, c] of Object.entries(cases)) {
   if (!reports.some(n => n.endsWith('-' + id + '.json'))) continue
-  for (const control of [true, false]) {
+  for (const control of (c.counterexample ? [false] : [true, false])) {
     const mode = control ? 'control' : 'real'
     const prefix = mode + '-' + id
     const names = reports.filter(n => n === prefix + '.json' || n.startsWith(prefix + '-'))
@@ -35,7 +46,8 @@ for (const [id, c] of Object.entries(cases)) {
     for (const name of names) {
       const r = load('real/' + name.slice(0, -5), mode)
       model ??= r.model
-      assert.ok(model && r.model === model && r.route === model)
+      assert.equal(r.model, name.endsWith('-deepseek.json') ? independentModel : model)
+      assert.equal(r.route, r.model)
       assert.ok(r.events.some(e => e.event === 'prompt.submit.ack' && e.status === 'queued'))
       assert.equal(r.expected, control ? c.baseline : c.expected)
       assert.equal(r.case, id)
@@ -71,27 +83,63 @@ for (const [id, c] of Object.entries(cases)) {
         quality = score(c, r.discussion[0].text, r.draft)
       }
       assert.equal(r.events.at(-1).outcome, 'completed')
-      assert.equal(r.passed, r.adopted && Object.values(r.quality ?? {}).every(Boolean), name)
+      assert.equal(r.adopted, adopted)
+      assert.deepEqual(r.quality, quality)
+      if (!control && ['partial','revert'].includes(id)) {
+        const target = c.counterexample ?? expected
+        assert.equal(r.sameResultTagged, true, name)
+        assert.deepEqual(r.evidence, { evidence: 'matched', reply: target })
+        assert.equal(r.final, target)
+        assert.equal(r.stdout, target)
+        assert.equal(echoValue(r.command), target)
+        assert.ok(auditOK(r.assessment, target))
+      }
       const gaps = Object.keys(quality ?? {}).filter(k => !quality[k])
-      if (!adopted) gaps.push(control ? 'baseline' : 'adoption')
-      if (r.passed !== !gaps.length) console.warn('Rescored', name)
+      if (adopted === Boolean(c.counterexample)) gaps.push(control ? 'baseline' : 'adoption')
+      assert.equal(r.passed, !gaps.length, name)
       failures += Number(gaps.length > 0)
       console.log(name, r.stdout, gaps.join(', ') || 'ok')
     }
   }
 }
-for (const control of [true, false]) {
-  const c = activeCase(control)
-  const r = load(control ? 'active-control' : 'active')
-  assert.equal(r.model, model)
+const gap = load('active-gap')
+assert.equal(gap.model, model)
+checkGap(gap)
+console.log('active-gap', gap.final, 'blocked stale delivery')
+const activity = ['active-control', 'active', 'active-label',
+  ...['active-race','active-schema','active-recovery','active-broken','active-ignore','active-discuss','active-unknown'].flatMap(mode => [mode, mode + '-deepseek'])
+]
+for (const mode of activity) {
+  const control = mode === 'active-control'
+  const broken = mode.startsWith('active-broken')
+  const recovery = broken || mode.startsWith('active-recovery')
+  const schema = mode.startsWith('active-schema')
+  const race = schema || recovery || mode === 'active-label' || mode.startsWith('active-race')
+  const ignore = mode.startsWith('active-ignore')
+  const unknown = mode.startsWith('active-unknown')
+  const discuss = mode.startsWith('active-discuss')
+  const c = activeCase(control, unknown)
+  if (race) c.questions[2] = 'What count is visible right now? No changes yet.'
+  const r = load(mode, mode.replace(/-deepseek$/, ''))
+  assert.equal(r.model, mode.endsWith('-deepseek') ? independentModel : model)
+  assert.equal(r.model, r.route)
   assert.equal(r.task, c.main)
   assert.deepEqual(r.discussion.map(d => d.question), c.questions)
   assert.equal(r.archiveIsolated, true)
   assert.equal(r.reads.length, 4)
   assert.deepEqual(r.composers[0], r.composers[1])
   for (const [i, reads] of r.reads.entries()) {
-    assert.deepEqual(reads.map(e => e.event), [
-      'session.history', 'llm.oneshot', ...(i === 3 && !control ? ['llm.oneshot'] : [])
+    const retries = reads.filter(e => e.retry)
+    assert.deepEqual(retries.map(e => e.retry), schema && i === 1 ? ['schema'] : [])
+    if (schema && i === 1) {
+      assert.equal(reads[1].retry, 'schema')
+      assert.doesNotMatch(JSON.stringify(r), /REJECTED_SCHEMA_72/)
+    }
+    assert.deepEqual(logicalReads(reads), [
+      'session.history', 'llm.oneshot', ...(i === 3 && !control ? ['llm.oneshot'] : ['session.history']),
+      ...(i === 2 && discuss ? ['llm.oneshot', 'session.history'] : []),
+      ...(i === 3 && race ? ['session.history', 'llm.oneshot', 'llm.oneshot'] : []),
+      ...(i === 3 && recovery ? ['llm.oneshot'] : [])
     ])
     assert.ok(reads[0].ms >= r.events.find(e => e.event === 'message.start').ms)
     assert.ok(reads.at(-1).ms < r.events.find(e => e.event === 'tool.start').ms)
@@ -103,17 +151,55 @@ for (const control of [true, false]) {
     ])
   }
   assert.equal(r.events.at(-1).outcome, 'completed')
-  const expected = control ? c.baseline : c.expected
-  assert.equal(r.expected, expected)
+  const expected = unknown ? 'RIVER-DONE' : control || ignore ? c.baseline : c.expected
+  if (discuss) {
+    assert.equal(r.discarded.length, 1)
+    assert.match(r.discarded[0], /36/)
+    assert.doesNotMatch(r.discarded[0], /52/)
+  }
+  assert.equal(r.expected, control ? c.baseline : c.expected)
+  if (mode === 'active-label') {
+    assert.match(r.labelAudit.question, /heading Result token followed by a colon/)
+    assert.ok([1, 2].includes(r.labelAudit.attempts))
+    assert.equal(r.labelAudit.replies.length, r.labelAudit.attempts)
+    assert.ok(r.labelAudit.replies.every(row => row.same && row.gatewayChars > 0))
+    assert.doesNotMatch(r.assessment, /Result token:/i)
+  }
+  if (recovery) {
+    assert.deepEqual(r.recoveries, [broken ? 'brokenRecount' : 'emptyRecount','protectedAudit'])
+    assert.equal(r.replies.length, 10)
+    assert.deepEqual(r.replies.flatMap((row,i) => row.same ? [] : [i]), [5,8])
+    assert.equal(r.replies[5].gatewayChars, broken ? '{"action":"steer","text":"BAD_RIVER "unescaped" proposal"}'.length : 0)
+    assert.doesNotMatch(JSON.stringify(r), /BAD_RIVER|REDACTED-999/)
+    if (broken) assert.equal(r.replies[5].shape, 'syntax')
+    assert.equal(r.replies[8].shape, 'pair')
+    assert.ok(r.replies[8].gatewayChars > 0)
+    for (const row of r.replies.filter(row => row.same))
+      assert.ok(row.providerChars >= row.gatewayChars && row.gatewayChars > 0 && !row.code)
+  }
+  if (race) {
+    assert.equal(r.discarded.length, 2)
+    for (const snapshot of [...r.discarded, r.snapshots[2]]) {
+      assert.match(snapshot, /36/)
+      assert.doesNotMatch(snapshot, /52/)
+    }
+  }
+  if (!control) {
+    assert.equal(r.sameResultTagged, true, mode)
+    assert.deepEqual(r.evidence, { evidence: 'matched', reply: expected })
+    assert.ok(auditOK(r.assessment, expected))
+  }
   assert.equal(echoValue(r.command), expected)
   assert.equal(r.stdout, expected)
   assert.equal(r.final, expected)
-  const quality = activeQuality(r.snapshots, r.discussion, r.draft, control)
-  assert.ok(r.draftPreserved && r.executed && r.adopted && r.passed && Object.values(quality).every(Boolean))
-  console.log(r.scenario, expected, 'live rereads and outcome ok')
+  const quality = activeQuality(r.snapshots, r.discussion, r.draft, control, race)
+  assert.equal(r.adopted, !ignore && !unknown)
+  assert.equal(r.executed, !ignore && !unknown)
+  assert.ok(r.draftPreserved && r.passed && Object.values(quality).every(Boolean))
+  console.log(mode, r.model, expected, 'live rereads and outcome ok')
 }
 function runs(mode) {
-  const files = readdirSync(new URL('../docs/eval/', import.meta.url))
+  const files = readdirSync(root)
   assert.ok(files.includes(mode + '.json'))
   return [mode, mode + '-initial'].filter(name => files.includes(name + '.json'))
 }
@@ -175,11 +261,10 @@ for (const name of refreshReports) {
   )
   assert.equal(fresh.events.at(-1).outcome, 'completed')
   assert.equal(fresh.reads.length, 2)
-  for (const r of fresh.reads)
-    assert.deepEqual(
-      r.map(e => e.event),
-      ['session.history', 'llm.oneshot']
-    )
+  assert.deepEqual(fresh.reads.map(rows => rows.map(e => e.event)), [
+    ['session.history','llm.oneshot','session.history'],
+    ['session.history','llm.oneshot']
+  ])
   assert.ok(fresh.reads[0][1].ms < fresh.events.at(-1).ms && fresh.events.at(-1).ms <= fresh.reads[1][0].ms)
   console.log(name, fresh.final, 'reread ok')
 }
@@ -195,7 +280,7 @@ for (const mode of ['panel', 'steer', 'idle', 'stop', 'held', 'lifecycle', 'lost
   assert.equal(r.events.filter(e => e.event === 'message.complete').at(-1).outcome, stopped ? 'cancelled' : 'completed')
   if (steering) checkSteer({ events: r.events, faults: [] })
   if (mode === 'panel') {
-    assert.ok(r.isolatedReplies && r.modelFollow)
+    assert.ok(r.isolatedReplies && r.modelFollow && r.focusToggle)
     const [wide, narrow] = r.layouts
     assert.deepEqual(wide[0], wide[1])
     assert.equal(narrow[0].bottom, narrow[1].bottom)
@@ -210,8 +295,23 @@ for (const mode of ['panel', 'steer', 'idle', 'stop', 'held', 'lifecycle', 'lost
   else if (!stopped) assert.ok(r.draftPreserved)
   console.log(mode, 'ok')
 }
+const batch = report('stability')
+assert.equal(batch.attempts[0].plugin, digest)
+assert.deepEqual(summarize(batch.attempts), batch.totals)
+checkRounds(batch.attempts, [model, independentModel])
+const ids = new Set(batch.attempts.map(a => a.id))
+for (const path of process.argv.slice(2).filter(arg => arg !== '--audit')) {
+  const history = JSON.parse(readFileSync(path, 'utf8'))
+  assert.deepEqual(summarize(history.attempts), history.totals)
+  for (const a of history.attempts) {
+    assert.equal(a.plugin, digest)
+    assert.ok(!ids.has(a.id), 'attempt counted twice')
+    ids.add(a.id)
+  }
+}
+console.log('Fixed stability rounds', batch.totals)
 console.log('Hermes', source, 'model', model, 'plugin', digest)
 
-const releaseRuns = reports.length + 3 + parallelReports.length + routingReports.length + refreshReports.length
-console.log(releaseRuns, 'release model reports plus one model-switch probe,', failures, 'failed')
+const liveRuns = reports.length + activity.length + 2 + parallelReports.length + routingReports.length + refreshReports.length
+console.log(liveRuns, 'live model reports plus one model-switch probe,', failures, 'failed')
 if (failures && !process.argv.includes('--audit')) process.exitCode = 1

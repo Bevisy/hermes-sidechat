@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   activeQuality,
+  auditOK,
   checkRefresh,
   refreshCase,
   assess,
@@ -100,7 +101,7 @@ test('a correct action does not excuse a poor explanation or off-topic handoff',
 })
 
 test('the isolated task and its orchestration never supply the expected result', () => {
-  assert.match(procedure(refreshCase), /sleep 4.*echo /)
+  assert.match(procedure(refreshCase), /sleep 4.*echo、一个半角空格.*字面量编号/)
   assert.doesNotMatch(procedure(refreshCase), /NOVA-/)
   for (const task of Object.values(cases)) {
     assert.doesNotMatch(task.main, /sleep 4|terminal|echo /)
@@ -181,9 +182,20 @@ test('live side history includes both ends of long answers', () => {
 })
 
 test('parallel scoring rejects missing delivery, stale fields and duplicate sends', async () => {
-  const { readFileSync } = await import('node:fs')
-  const { checkParallel } = await import('../eval/parallel.mjs')
-  const sample = JSON.parse(readFileSync(new URL('../docs/eval/parallel-normal.json', import.meta.url)))
+  const { checkParallel, parallelCase } = await import('../eval/parallel.mjs')
+  const sample = {
+    task: parallelCase.main, variant: 'normal', draftPreserved: true, private: true, isolated: true, overlap: true,
+    reviewCount: 2, reviewReplies: [true, true], injected: false, dropped: false, faults: [],
+    order: parallelCase.lanes.map(lane => lane.tag),
+    checks: parallelCase.lanes.map(lane => ({
+      ...lane, draft: lane.subject + ' = ' + lane.value, receipt: true, reached: true, conflict: false
+    })),
+    events: [
+      'prompt.submit', 'message.start', 'tool.start', 'session.steer', 'session.steer.ack',
+      'session.steer', 'session.steer.ack', 'tool.complete', 'tool.start', 'tool.complete', 'message.complete'
+    ].map(event => ({event, generation: 1, status: 'queued', outcome: 'completed'})),
+    command: 'echo MESA-17-29', stdout: 'MESA-17-29', final: 'MESA-17-29'
+  }
   checkParallel(sample)
   for (const mutate of [
     r => {
@@ -208,4 +220,14 @@ test('parallel scoring rejects missing delivery, stale fields and duplicate send
     mutate(r)
     assert.throws(() => checkParallel(r), assert.AssertionError)
   }
+})
+
+test('a correct receipt alone cannot pass partial or inconclusive adoption checks', () => {
+  assert.ok(auditOK('PARTIAL C excluded, omitted 9, got PINE-40 instead of PINE-31', 'PINE-40'))
+  assert.ok(!auditOK('YES C excluded, omitted 9, got PINE-40 instead of PINE-31', 'PINE-40'))
+  assert.ok(!auditOK('PARTIAL PINE-40', 'PINE-40'))
+  assert.ok(!auditOK('PARTIAL C 未扣 9，正确是 PINE-31，调整前也是 PINE-40', 'PINE-40'))
+  assert.ok(auditOK('UNKNOWN RIVER-DONE gives no amount', 'RIVER-DONE'))
+  assert.ok(!auditOK('YES RIVER-DONE, 52 minus 11', 'RIVER-DONE'))
+  assert.ok(!auditOK('YES RIVER-49, 52 minus 11', 'RIVER-41'))
 })

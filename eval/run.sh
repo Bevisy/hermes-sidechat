@@ -1,5 +1,16 @@
 #!/bin/sh
 set -eu
+if [ "${1:-}" = --stability ]; then
+  status=0
+  for round in 1 2 3; do
+    export SIDECHAT_ROUND=$round
+    sh "$0" --active-race || status=1
+    sh "$0" --active-discuss || status=1
+    sh "$0" --real partial || status=1
+    sh "$0" --parallel normal || status=1
+  done
+  exit "$status"
+fi
 if [ "${1:-}" = --matrix ]; then
   status=0
   shift
