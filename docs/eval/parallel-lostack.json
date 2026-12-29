@@ -1,66 +1,67 @@
 {
   "scenario": "--parallel",
-  "date": "2026-12-28T08:04:38.976Z",
+  "date": "2026-12-29T07:32:16.306Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
+  "plugin": "48f22f8457ba7ff91c3be9143bacb0e14dc307e498e09237a294eb808266e715",
+  "gatewayPlugin": "4439be65ea67fc804dd88fc6f724341af2eed1f38e02f62c424193900aa57c29",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3794,
+      "ms": 12876,
       "event": "prompt.submit"
     },
     {
-      "ms": 3874,
+      "ms": 13756,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 3995,
+      "ms": 13877,
       "event": "message.start",
-      "seq": 3,
+      "seq": 2,
       "generation": 1
     },
     {
-      "ms": 38087,
+      "ms": 61422,
       "event": "tool.start",
-      "seq": 10,
+      "seq": 9,
       "generation": 1
     },
     {
-      "ms": 38144,
+      "ms": 61583,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 38169,
+      "ms": 61596,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 42492,
+      "ms": 66147,
       "event": "tool.complete",
-      "seq": 11,
+      "seq": 10,
       "generation": 1
     },
     {
-      "ms": 45813,
+      "ms": 68090,
       "event": "tool.start",
+      "seq": 17,
+      "generation": 1
+    },
+    {
+      "ms": 68156,
+      "event": "tool.complete",
       "seq": 18,
       "generation": 1
     },
     {
-      "ms": 45920,
-      "event": "tool.complete",
-      "seq": 19,
-      "generation": 1
-    },
-    {
-      "ms": 50826,
+      "ms": 69703,
       "event": "message.complete",
-      "seq": 28,
+      "seq": 27,
       "generation": 1,
       "outcome": "completed"
     }
@@ -76,7 +77,7 @@
       "tag": "ORCHID7",
       "subject": "东区",
       "value": 17,
-      "draft": "东区 = 17件",
+      "draft": "东区 = 17 件",
       "receipt": false,
       "conflict": false,
       "reached": true
@@ -85,13 +86,13 @@
       "tag": "MAPLE9",
       "subject": "西区",
       "value": 29,
-      "draft": "西区 = 29 件",
+      "draft": "西区 = 29件",
       "receipt": false,
       "conflict": false,
       "reached": false
     }
   ],
-  "command": "echo MESA-17-34",
+  "command": "echo \"MESA-17-34\"",
   "stdout": "MESA-17-34",
   "final": "MESA-17-34",
   "draftPreserved": true,

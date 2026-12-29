@@ -100,6 +100,8 @@ test('a correct action does not excuse a poor explanation or off-topic handoff',
 })
 
 test('the isolated task and its orchestration never supply the expected result', () => {
+  assert.match(procedure(refreshCase), /sleep 4.*echo /)
+  assert.doesNotMatch(procedure(refreshCase), /NOVA-/)
   for (const task of Object.values(cases)) {
     assert.doesNotMatch(task.main, /sleep 4|terminal|echo /)
     for (const inline of [true, false]) {

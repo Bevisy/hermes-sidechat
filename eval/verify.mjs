@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { cases, activeCase, activeQuality, refreshCase, checkNotice, questions, score, echoValue } from './real.mjs'
+import { checkRouting } from './routing.mjs'
 import { checkParallel } from './parallel.mjs'
 import { checkSteer } from './timeline.mjs'
 
@@ -14,6 +15,7 @@ function load(name, mode = name) {
   source ??= r.source
   assert.equal(r.source, source, name)
   assert.equal(r.plugin, digest, name)
+  assert.equal(r.gatewayPlugin, createHash('sha256').update(file('__init__.py')).digest('hex'), name)
   assert.equal(r.scenario, '--' + mode, name)
   assert.ok(r.events.length > 0 && r.events.every((e, i, a) => !i || e.ms >= a[i - 1].ms), name)
   return r
@@ -120,14 +122,28 @@ for (const variant of parallelReports) {
   const parallel = load('parallel-' + variant, 'parallel')
   assert.equal(parallel.variant, variant)
   assert.equal(parallel.model, model)
+  if (variant === 'normal') assert.deepEqual(parallel.composers[0], parallel.composers[1])
   checkParallel(parallel)
   console.log(variant, parallel.final, parallel.order.length, 'received by main')
 }
 const independent = load('parallel-deepseek', 'parallel')
 assert.equal(independent.variant, 'normal')
 assert.ok(independent.model && independent.model !== model)
+assert.deepEqual(independent.composers[0], independent.composers[1])
 checkParallel(independent)
 console.log(independent.model, independent.final, 'independent parallel run')
+const mixed = load('parallel-models', 'parallel')
+assert.equal(mixed.variant, 'models')
+assert.equal(mixed.model, model)
+checkParallel(mixed)
+console.log('Experimental per-tab routing', mixed.alternate, mixed.final)
+const routingReports = ['queue', 'context', 'cancel']
+for (const name of routingReports) {
+  const r = load(name)
+  assert.equal(r.model, model)
+  checkRouting(r)
+  console.log(name, r.first, r.final)
+}
 const refreshReports = runs('refresh')
 for (const name of refreshReports) {
   const fresh = load(name, 'refresh')
@@ -136,7 +152,7 @@ for (const name of refreshReports) {
   assert.equal(fresh.final, fresh.stdout)
   assert.equal(fresh.final, echoValue(fresh.command))
   assert.equal(fresh.mainFormat, /^NOVA-[A-Z]{4}[0-9]{3}$/.test(fresh.final))
-  assert.ok(fresh.refreshVerified)
+  assert.ok(fresh.refreshVerified && fresh.busySlashEnter)
   if (!fresh.mainFormat) {
     failures++
     console.warn('refresh: main identifier format mismatch', fresh.final)
@@ -179,17 +195,23 @@ for (const mode of ['panel', 'steer', 'idle', 'stop', 'held', 'lifecycle', 'lost
   assert.equal(r.events.filter(e => e.event === 'message.complete').at(-1).outcome, stopped ? 'cancelled' : 'completed')
   if (steering) checkSteer({ events: r.events, faults: [] })
   if (mode === 'panel') {
-    assert.ok(r.isolatedReplies)
+    assert.ok(r.isolatedReplies && r.modelFollow)
     const [wide, narrow] = r.layouts
     assert.deepEqual(wide[0], wide[1])
     assert.equal(narrow[0].bottom, narrow[1].bottom)
   }
-  if (mode === 'lifecycle') assert.ok(r.archiveActions && r.selection && r.slash)
+  if (mode === 'lifecycle') {
+    assert.ok(r.archiveActions && r.selection && r.slash && r.menu && r.busySlashEnter)
+    const turn = r.events.filter(e => e.event !== 'prompt.submit.ack')
+    assert.deepEqual(turn.map(e => e.event), ['prompt.submit', 'message.start', 'message.complete'])
+    assert.ok(Number.isSafeInteger(turn[1].generation) && turn[1].generation === turn[2].generation)
+  }
   if (mode === 'lost') assert.ok(r.dropped && r.lockRestored)
   else if (!stopped) assert.ok(r.draftPreserved)
   console.log(mode, 'ok')
 }
 console.log('Hermes', source, 'model', model, 'plugin', digest)
 
-console.log(reports.length + 3 + parallelReports.length + refreshReports.length, 'model runs including active pair, parallel and refresh,', failures, 'failed')
+const releaseRuns = reports.length + 3 + parallelReports.length + routingReports.length + refreshReports.length
+console.log(releaseRuns, 'release model reports plus one model-switch probe,', failures, 'failed')
 if (failures && !process.argv.includes('--audit')) process.exitCode = 1

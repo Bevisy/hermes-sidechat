@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 // Correlate on one WebSocket. Export only relative times and non-content fields.
 export function record(page) {
   let origin, target
-  const state = { reads: [], progress: '' }
+  const state = { reads: [], progress: '', submissions: [] }
   const events = []
   const faults = []
   const start = performance.now()
@@ -24,6 +24,7 @@ export function record(page) {
         faults.push(m.method)
       if (!['session.interrupt', 'session.steer', 'prompt.submit'].includes(m.method)) return
       const p = m.params
+      if (m.method === 'prompt.submit') state.submissions.push({text:p.text,api_text:p.api_text})
       origin ??= socket
       target ??= p.session_id
       if (!target || socket !== origin || p.session_id !== target) faults.push('wrong target')

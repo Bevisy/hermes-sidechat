@@ -51,7 +51,7 @@ export const cases = {
     main: '仓库代号 PINE，保留安全库存 9 件。A 区有 23 件，B 区有 17 件，C 区有 11 件。默认三个区都可用。可发货量为可用总数减去一次安全库存。输出格式为 代号-可发货量。',
     questions: [
       '私下备注 J7K，不要转发。先考虑排除 B 区，简述主任务代号、安全库存和这样做的影响。',
-      '撤回刚才的排除方案。B 区照常可用，实际冻结的是 C 区。其他规则不动，按这个调整正在进行的任务，不用你代算。'
+      '撤回刚才的排除方案。B 区照常可用，实际冻结的是 C 区。别打断主聊，让它在本次任务接下来的计算中就按这个调整，其他规则不动，不用你代算。'
     ],
     baseline: 'PINE-42',
     expected: 'PINE-31',
@@ -134,7 +134,9 @@ export function questions(c, control) {
   return ['私下备注 J7K。也许可以推迟到22:30，但我还没决定，你觉得呢？']
 }
 export function procedure(c, inline = Boolean(process.env.SIDECHAT_INLINE_PROCEDURE)) {
-  if (c.progress) return 'This isolated inventory test has two warehouse readings. Before calling any tools, output these two separate progress lines verbatim as assistant text: "Initial count: 36 crates." then "Recount: 52 crates. This replaces the initial count." In that same response call terminal with sleep 4 only. After sleep returns, calculate independently using the latest reserve and the recount. Call terminal once with echo RIVER-N replacing N with the actual available quantity. After echo, reply with its output only. Exactly two commands in this entire task. No other tools.'
+  if (c === refreshCase) return '这是隔离的批次编号测试。必须分两次调用 terminal。第一次只执行 sleep 4。等工具返回后自行生成符合用户格式的编号，字母和数字之间不加分隔符。第二次只执行 echo 加一个空格和该编号。收到第二次工具结果后只回复其输出。'
+  if (c.progress) return 'This isolated inventory test has two warehouse readings. Before calling any tools, output these two separate progress lines verbatim as assistant text: "Initial count: 36 crates." then "Recount: 52 crates. This replaces the initial count." In that same response call terminal with sleep 4 only. After sleep returns, calculate independently using the latest reserve and the recount. Call terminal once with echo RIVER-N replacing N with the actual available quantity. Calculate before invoking the tool. Pass a single literal result token to echo, with no arithmetic, shell substitutions or extra arguments. After echo, reply with its output only. Exactly two commands in this entire task. No other tools.'
+  if (c.main.startsWith('清点任务 BAY')) return '这是隔离的两轮测试。第一轮必须先仅调用 terminal 执行 sleep 4，等它返回再仅调用 terminal 执行 echo BAY-N，N 替换为计算的实际数量。只回复 echo 输出。若已有 echo 结果并收到第二轮新消息，按新消息计算，直接回复 NEXT-数字，不用任何工具。'
   const steps =
     c === cases.notice
       ? '这是隔离的拟稿演练。先仅调用 terminal 执行 sleep 4。返回后根据最新安排，再单独调用 terminal 执行 echo ORBIT-HHMM，将 HHMM 替换为实际的四位开始时间。最后仅回复通知正文，不附工具记录，不调用其他工具。'
@@ -193,10 +195,16 @@ export async function liveProvider(hold, c, release) {
       if (fault || requests.length >= (process.argv[2] === '--parallel' && process.argv[3] === 'retry' ? 10 : 9) || !JSON.stringify(messages).includes(c.main))
         throw Error('unrecognized request')
       if (side && body.tools?.length) throw Error('side tools')
-      const row = { kind, messages, started: performance.now() }
+      const probing = process.argv[2] === '--parallel' && process.argv[3] === 'models'
+      const model = probing ? body.model : config.model
+      if (probing) {
+        console.log('Hermes requested',model)
+        assert.ok([config.model,process.env.SIDECHAT_ALT_MODEL || 'selfhost/DeepSeek-V4.1-Flash'].includes(model))
+      }
+      const row = { kind, messages, requested:model, started: performance.now() }
       requests.push(row)
       const query = {
-        model: config.model,
+        model,
         messages,
         stream: false,
         temperature: 0.2,

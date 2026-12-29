@@ -35,11 +35,36 @@ A snapshot describes the moment of the question. Progress can change during infe
 
 ## From conversation to action
 
-1. A tool-free `llm.oneshot` call chooses discussion, a steer, or a new turn. The latest side question is the only source of authority. The other text is untrusted reference material.
-2. Discussion ends here. A proposed action requires a second call with the same context and without the first response. It must independently agree on the action and write a self-contained amendment. Plain text responses stay in the side chat. Malformed actions, suspected secrets and detected repeats are blocked.
-3. Before sending, check the route, turn identity, queue, busy state, storage and active goal. Save an unresolved marker before the network request. Never send while another receipt is uncertain.
-4. For a running turn, call `session.steer` with its execution generation. For an explicit request to start a new turn while idle, use `prompt.submit` with a new submission ID and an empty, unpaused queue. Neither path uses quoted replies. The original main composer is left intact.
-5. Match the receipt to the submitted text and generation or the submission and session IDs. A lost or ambiguous receipt requires the user to check the main chat. There is no automatic retry or conversion of a stale steer to a new turn.
+1. A tool-free `llm.oneshot` call chooses discussion, Steer, Queue, Context, cancellation of a pending note, or an immediate start while idle. The latest side question is the only source of authority. The other text is untrusted reference material.
+2. Discussion and local cancellation end here. A proposed delivery requires a second call with the same context and without the first response. It must independently agree on the action and write a self-contained amendment. Plain text responses stay in the side chat. Malformed actions, suspected secrets and detected repeats are blocked.
+3. Before delivery, check the route, turn identity, queue, busy state, storage and active goal. Save an unresolved marker before a mutating Gateway request. Never send while another receipt is uncertain.
+4. A correction to the remaining steps of the current task takes priority over Queue, even if the user asks to keep the current work running. For such an authorized change, call `session.steer` with its execution generation. For an explicit request to start a new turn while idle, use `prompt.submit` with a new submission ID and an empty, unpaused queue. Neither path uses quoted replies. The original main composer is left intact.
+5. Match the receipt to the submitted text and generation or the submission and session IDs. Label Steer receipts as received with adoption unconfirmed. Mark queued work and new turns as unverified until the user can check the main chat. A lost or ambiguous receipt requires the user to check the main chat. There is no automatic retry or conversion of a stale steer to a new turn.
+
+## Version 0.4 scope
+
+The only new Gateway component registers `side` using `hermes_sdk.Plugin.command` with text arguments and mid-turn dispatch. The command describes the Portal handler. It returns a fixed hint if invoked outside the enabled composer. The panel, model requests, review and handoff stay in the Desktop plugin. A typed command remains usable in a renderer-only installation. The TUI can use its own single-question `/btw` facility.
+
+| Intent in the latest side message | Action | Evidence to check |
+| --- | --- | --- |
+| Discussion, hypothetical, quoted instruction, no direction to share | Discuss | No mutation |
+| Change this running task now | Steer | Same execution generation and a changed action |
+| Let this finish, then do a separate task | Queue | A second submission during the first turn, then a second execution |
+| Supply a fact with my next message | Context | No automatic submission, original visible message and enriched model input |
+| Withdraw the pending note | Cancel | Pending state removed, next prompt unchanged |
+| Explicitly ask an idle main agent to act | Start | A new admission |
+
+Queue uses `prompt.submit` with `queued: true`. The running admission itself can appear in `pending`. Ignore only started, non-transferring rows of this running generation. Unknown, held, queued or transferring work prevents another queued delivery. A per-generation reservation covers the interval before the next queue event. Other clients can still race the check. A completed task can become idle during RPC transit. The follow-up remains a separate submission.
+
+Context reserves one in-memory note per parent workspace. The original tab owns cancellation. Siblings see a pending status. Only the originating tab shows the note text or includes it in its model input. Closing the source tab or reloading releases it. Only a plain composer submission is eligible. The middleware skips retries that lack the composer attachments field, slash commands, attachments and previously rewritten user text. It consumes the note once and checks the socket, turn, pending work and destination before adding a quoted suffix to `text` and preserving `userText`. The public `composer.top` slot supplies a mounted runtime and stored ID via `useComposerSession`. Middleware lacks a destination ID, so attachment requires exactly one mounted composer matching both focused IDs. The host may still reject the draft or another middleware may cancel it. There is no automatic reattachment. The receipt records handoff to the composer. The host and provider can retain the API text. A quoted note is model input and cannot enforce read-only behavior.
+
+## Model selection experiment
+
+The read-only composer label follows the parent's `session.info` model on the same socket. If no snapshot is available, the primary chat can use `host.state.model`. A tile without a known model shows the inheritance hint. Long names truncate visually and the tooltip preserves the model ID. The label describes the selected parent model. The one-shot response contains no inference metadata to verify provider fallback.
+
+The session-bound `llm.oneshot` request accepts no model override in Hermes 1.1.1. The [mixed-model probe](../eval/parallel-models.json) changes the test installation only. Tab A initially borrows the main session and tab B initially uses the second configured model. They swap routes for the follow-up and review. Each call on the second model borrows a hidden session and detaches in a finally block. Both tabs read and deliver through the original main session. The test adapter forwards the model requested by Hermes and checks the returned model on every call. It checks the main result and both private markers too.
+
+The experiment demonstrates independent routing with two configured models. The release keeps all tabs on the parent route. Shipping a picker still needs reliable model discovery, explicit provider consent, cleanup after a lost create response, verification of persistence and accounting, and switching during an in-flight review. A detach acknowledgement alone cannot prove that no hidden session records remain.
 
 ## Concurrent changes
 

@@ -9,11 +9,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { cases, activeCase, refreshCase, procedure, liveProvider, assess, questions, decision } from './real.mjs'
 import { parallelCase, runParallel, checkParallel } from './parallel.mjs'
+import { routingCase, runRouting, checkRouting } from './routing.mjs'
 const mode = process.argv[2] ?? '--steer'
 assert.ok(
   [
     '--active', '--active-control',
-    '--refresh', '--parallel',
+    '--refresh', '--parallel', '--queue', '--context', '--cancel',
     '--panel',
     '--steer',
     '--idle',
@@ -30,10 +31,14 @@ const active = mode.startsWith('--active')
 const control = mode === '--active-control' || refresh || mode === '--control'
 const parallel = mode === '--parallel'
 const variant = parallel ? process.argv[3] || 'normal' : ''
-if (parallel) assert.ok(['normal', 'reverse', 'conflict', 'retry', 'lostack'].includes(variant))
-const real = parallel || active || mode === '--real' || control
-const scenario = parallel ? parallelCase : active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
-if (real && !parallel && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
+if (parallel) assert.ok(['normal', 'reverse', 'conflict', 'retry', 'lostack', 'models'].includes(variant))
+const probing = variant === 'models'
+const alternate = process.env.SIDECHAT_ALT_MODEL || 'selfhost/DeepSeek-V4.1-Flash'
+if (probing) assert.match(alternate, /^[a-z0-9_./-]+$/i)
+const routing = ['--queue', '--context', '--cancel'].includes(mode)
+const real = routing || parallel || active || mode === '--real' || control
+const scenario = routing ? routingCase : parallel ? parallelCase : active ? activeCase(control) : refresh ? refreshCase : real ? cases[process.argv[3]] : null
+if (real && !routing && !parallel && !refresh && !active) assert.ok(Object.hasOwn(cases, process.argv[3]))
 const inline = Boolean(process.env.SIDECHAT_INLINE_PROCEDURE)
 const lost = mode === '--lost'
 const steering = mode === '--steer' || lost
@@ -59,12 +64,12 @@ const { gate, startScriptedProvider } = await import(core + 'provider.ts')
 const hold = gate()
 const release = gate()
 if (active) Object.assign(scenario, { progress: gate(), finish: gate() })
-const provider = real ? await liveProvider(hold, scenario, parallel ? null : release) : await startScriptedProvider()
+const provider = real ? await liveProvider(hold, scenario, parallel || routing ? null : release) : await startScriptedProvider()
 const sandbox = h.createCoreSandbox('side-chat')
 const output = path.join(
   import.meta.dirname,
   'out',
-  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !parallel && !refresh && !active ? '-' + process.argv[3] : '')
+  new Date().toISOString().replaceAll(':', '-') + '-' + mode.slice(2) + (real && !routing && !parallel && !refresh && !active ? '-' + process.argv[3] : '')
 )
 fs.mkdirSync(output, { recursive: true })
 const install = (id, code) => {
@@ -73,7 +78,7 @@ const install = (id, code) => {
   fs.writeFileSync(path.join(dir, 'plugin.js'), code)
 }
 async function until(check, what) {
-  for (let i = 0; i < (real ? 2600 : 100); i++) {
+  for (let i = 0; i < (real ? 2600 : 350); i++) {
     provider.check?.()
     if (await check()) return
     await delay(100)
@@ -96,6 +101,14 @@ function cli(...args) {
   })
 }
 async function checkAlignment(page, compact = false) {
+  const model = page.locator('[data-side-model]')
+  const name = await model.textContent()
+  assert.ok(name && await model.isVisible())
+  assert.match(await model.getAttribute('title'), /^(Following main chat|跟随主聊) · .+/)
+  assert.equal(await model.evaluate(el => el.closest('button') === null && el.tabIndex < 0), true)
+  const mainName = await page.locator('[data-portal-composer] .portal-composer-model-name').first().textContent()
+  assert.equal(name, mainName)
+  console.log('inherited model', name)
   const metrics = await page.evaluate(() =>
     ['[data-portal-composer] [data-slot="composer-surface"]', '[data-room-composer-surface]'].map(selector => {
       const card = document.querySelector(selector)
@@ -115,7 +128,9 @@ try {
   h.writeProviderHome(
     sandbox.hermesHome,
     provider.url,
-    `${real && !inline ? 'agent:\n  system_prompt: ' + JSON.stringify(procedure(scenario)) + '\n' : ''}model_catalog:
+    `${real && !inline ? 'agent:\n  system_prompt: ' + JSON.stringify(procedure(scenario)) + '\n' : ''}plugins:
+  enabled: [side-chat]
+model_catalog:
   enabled: false
 display:
   language: ${active ? 'en' : 'zh'}
@@ -131,8 +146,32 @@ webapp:
       usageStatsOffer: 'cleared'
     })
   })
-  install('side-chat', plugin)
+  const backend = path.join(sandbox.hermesHome, 'plugins', 'side-chat')
+  fs.mkdirSync(backend, { recursive: true })
+  for (const file of ['plugin.yaml', '__init__.py'])
+    fs.copyFileSync(new URL('../' + file, import.meta.url), path.join(backend, file))
+  // The probe changes only the session borrowed for a tool-free inference. Never ship it as a picker.
+  const probe = `const run = async () => {
+    const east = room.tabs()[0].state === state
+    if (east === (messages.length === 0)) return host.request('llm.oneshot', payload, 135000)
+    const hidden = await host.request('session.create', {profile, source:'desktop', hidden:true, provider:'mock',model:${JSON.stringify(alternate)}})
+    const {session_id: sid, subscription_id} = hidden
+    if(!sid || sid===session_id || !subscription_id) throw Error('no dedicated session')
+    try {
+      return await host.request('llm.oneshot',{...payload,session_id:sid},135000)
+    } finally {
+      const result = await host.request('session.detach',{profile,session_id:sid,subscription_id,end_reason:'side_probe'})
+      if (!result.detached) throw Error('detach failed')
+    }
+  }`
+  const installed = probing ? plugin.replace("const run = () => host.request('llm.oneshot', payload, 135000)", probe) : plugin
+  if (probing) assert.notEqual(installed, plugin)
+  install('side-chat', installed)
   if (!real) {
+    if (mode === '--panel') {
+      const file = sandbox.hermesHome + '/config.yaml'
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('mock-model: {}', 'mock-model: {}\n      mock-alternate: {}'))
+    }
     const intent = mode === '--idle' ? 'start' : 'steer'
     const reply = (text, action = 'discuss') => [{ text: [JSON.stringify({ action, text })] }]
     provider.scriptPrompt('draft', '"review":true', reply(conclusion, intent))
@@ -152,7 +191,10 @@ webapp:
     const file = sandbox.hermesHome + '/config.yaml'
     fs.writeFileSync(
       file,
-      fs.readFileSync(file, 'utf8').replaceAll('mock-model', provider.model).replace('name: Mock', 'name: Live Eval')
+      fs.readFileSync(file, 'utf8')
+        .replace('mock-model: {}', probing ? 'mock-model: {}\n      ' + alternate + ': {}' : 'mock-model: {}')
+        .replaceAll('mock-model', provider.model)
+        .replace('name: Mock', 'name: Live Eval')
     )
   }
   const result = cli('webapp', '--no-open', '--skip-build')
@@ -166,13 +208,20 @@ webapp:
     recordVideo: mode !== '--steer' ? undefined : { dir: output, size: viewport }
   })
   page.setDefaultTimeout(20000)
+  let detached = 0
+  if (probing) page.on('websocket', socket => {
+    if (!socket.url().includes('/api/ws')) return
+    socket.on('framereceived', ({ payload }) => {
+      if (JSON.parse(payload).result?.detached === true) detached++
+    })
+  })
   page.on('pageerror', e => console.log('pageerror', e.message))
-  const monitor = lost || parallel ? new EventEmitter() : page
+  const monitor = lost || parallel || mode === '--panel' ? new EventEmitter() : page
   trace = record(monitor)
   let dropped = false
   const reviewReplies = []
   let injected = false
-  if (lost || parallel)
+  if (monitor !== page)
     await page.routeWebSocket(/\/api\/ws/, client => {
       const server = client.connectToServer()
       // Routed sockets bypass Playwright's page events. Observe the server side before delaying or dropping replies.
@@ -192,6 +241,15 @@ webapp:
       server.onMessage(data => {
         wire.emit('framereceived', { payload: data })
         const msg = JSON.parse(data)
+        // The scripted provider advertises just one model. Add the second configured ID
+        // to the picker inventory only. Hermes owns the actual switch and session events.
+        if (mode === '--panel' && Array.isArray(msg.result?.providers)) {
+          const mock = msg.result.providers.find(p => p.models?.includes('mock-model'))
+          if (mock && !mock.models.includes('mock-alternate')) {
+            mock.models.push('mock-alternate')
+            return client.send(JSON.stringify(msg))
+          }
+        }
         if (id !== undefined && msg.id === id && msg.result?.status === 'queued') {
           dropped = true
           return
@@ -208,7 +266,8 @@ webapp:
           if (!msg.result?.text) return client.send(data)
           ready[lane] = data
           if (ready[0] && ready[1]) release.opened.then(() => {
-            const first = variant === 'reverse' ? 1 : 0
+            // The mixed-model east review still awaits its hidden session detach.
+            const first = variant === 'reverse' || probing ? 1 : 0
             client.send(ready[first])
             client.send(ready[1 - first])
           })
@@ -226,22 +285,64 @@ webapp:
     os: os.platform() + ' ' + os.release() + ' ' + os.arch(),
     source: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: h.REPO_ROOT, encoding: 'utf8' }).stdout.trim(),
     plugin: createHash('sha256').update(plugin).digest('hex'),
+    gatewayPlugin: createHash('sha256').update(fs.readFileSync(path.join(backend, '__init__.py'))).digest('hex'),
     shell: 'Portal / headless webapp',
     events: trace.events
   })
+  const suggestion = page.getByText('Open Side Chat in Portal with Enter. Stop cancels the main task.', { exact: false }).first()
+  async function openWithSlash(input) {
+    const main = h.composer(page)
+    await main.pressSequentially('/side', { delay: 60 })
+    await suggestion.waitFor({ timeout: 6000 })
+    await page.keyboard.press('Enter')
+    // Portal can use the first Enter to complete the command.
+    await suggestion.waitFor({ state: 'hidden' })
+    if (!(await input.isVisible()) && (await main.textContent()).trim() === '/side') await main.press('Enter')
+    await input.waitFor({ timeout: 6000 })
+    assert.equal(await input.inputValue(), '')
+    await page.locator('section[aria-label="Side Chat"] header').getByText(/^(Running|运行中)$/).waitFor({ timeout: 6000 })
+    assert.ok(await page.locator('[data-slot="composer-root"]').getByRole('button', { name: /^(Stop|停止)$/ }).first().isVisible())
+    assert.deepEqual(trace.events.filter(e => e.event !== 'prompt.submit.ack').map(e => e.event),
+      ['prompt.submit', 'message.start'])
+  }
   if (real) {
     await h.send(page, scenario.main + (inline ? ' ' + procedure(scenario) : ''))
     await until(() => provider.requests.some(r => r.command === 'sleep 4'), 'model requesting first tool')
-    await h.composer(page).fill('DRAFT')
     const panel = page.locator('section[aria-label="Side Chat"]')
+    const input = panel.locator('textarea')
     const reads = []
     let draft = ''
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-    await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
-    const input = panel.locator('textarea')
-    if (parallel) {
+    if (refresh) await openWithSlash(input)
+    await h.composer(page).fill('DRAFT')
+    if (!refresh) {
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+      await page.getByText('Open Side Chat', { exact: true }).first().dispatchEvent('click')
+    }
+    if (routing) {
+      const result = await runRouting({
+        action: mode.slice(2), input, panel, provider, trace, until, hold, release, main: h.composer(page)
+      })
+      const report = { ...base(), ...result }
+      await page.screenshot({ path: output + '/result.png' })
+      fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
+      checkRouting(report)
+      console.log('routing evidence', path.basename(output), report.final)
+    } else if (parallel) {
       const result = await runParallel({ variant, panel, input, provider, until, trace, hold, release, reviewReplies, main: h.composer(page) })
       const report = { ...base(), ...result, injected, dropped }
+      if (variant === 'normal') {
+        assert.equal(await input.inputValue(), '')
+        report.composers = await checkAlignment(page)
+      }
+      if (probing) {
+        report.probeDigest = createHash('sha256').update(installed).digest('hex')
+        report.routes = provider.requests.map(r => ({
+          kind: r.kind, requested: r.requested, actual: r.model,
+          lane: r.kind === 'main' ? 'main' : r.messages.at(-1).content.includes(parallelCase.lanes[0].tag) ? 'east' : 'west'
+        }))
+        report.alternate = alternate
+        report.detached = detached
+      }
       await page.screenshot({ path: output + '/result.png' })
       fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')
       checkParallel(report)
@@ -297,7 +398,7 @@ webapp:
       if (!control)
         await panel
           .locator('summary')
-          .filter({ hasText: /已接收引导|Steer accepted/ })
+          .filter({ hasText: /引导已接收 · 尚未确认采纳|Steer received · Adoption unconfirmed/ })
           .waitFor()
       await until(() => trace.events.some(e => e.event === 'message.complete'), 'live completion')
       if (refresh) {
@@ -355,6 +456,7 @@ webapp:
       const report = {
         ...base(),
         ...(active ? { archiveIsolated: true } : {}),
+        ...(refresh ? { busySlashEnter: true } : {}),
         ...(active || refresh ? { reads } : { case: process.argv[3] }),
         route: provider.model,
         procedure: inline ? 'inline' : 'system',
@@ -366,6 +468,7 @@ webapp:
         if (await toast.isVisible()) {
           await toast.click()
           await toast.waitFor({ state: 'hidden' })
+          await delay(350)
         }
         await panel.locator('header').getByText('Idle', {exact: true}).waitFor()
         report.composers = await checkAlignment(page)
@@ -378,23 +481,29 @@ webapp:
   } else {
     await h.send(page, '本轮基线为 OAK，请等待采样结束。')
     await until(() => provider.completions.some(r => r.marker === 'U1-test' && r.sentText), 'A')
-    // A nonempty composer changes Portal's Stop into Stop and send.
+    // Portal can also submit a nonempty draft on a Stop click.
     const original = stopping ? '' : 'DRAFT'
-    await h.composer(page).fill(original)
     const command = 'Open Side Chat'
     assert.equal(await page.locator('html').getAttribute('data-shell'), 'portal')
     const search = page.locator('[data-slot="command-input"]:visible').first()
     const open = async (label = command) => {
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-      if (label !== command) await search.fill(label)
+      await search.fill(label)
       const item = page.getByText(label, { exact: true }).first()
       await item.waitFor({ timeout: 8000 })
       await item.dispatchEvent('click')
       await item.waitFor({ state: 'hidden' })
     }
-    await open()
     const panel = page.locator('section[aria-label="Side Chat"]')
     const input = panel.locator('textarea').last()
+    if (mode === '--lifecycle') {
+      await openWithSlash(input)
+      await h.composer(page).fill(original)
+      await input.focus()
+    } else {
+      await h.composer(page).fill(original)
+      await open()
+    }
     await input.fill('快速输入')
     assert.equal(await input.inputValue(), '快速输入')
     assert.equal(await h.composer(page).textContent(), original)
@@ -550,6 +659,16 @@ webapp:
       await action(/Remove reference|移除参考文字/)
       await closeTab()
       await panel.waitFor({ state: 'detached' })
+      await h.composer(page).fill('/sid')
+      await suggestion.waitFor({ timeout: 6000 })
+      await page.screenshot({ path: output + '/menu.png' })
+      await suggestion.click()
+      if (!(await input.isVisible())) await h.composer(page).press('Enter')
+      await input.waitFor({ timeout: 6000 })
+      assert.equal(await input.inputValue(), '')
+      await page.screenshot({ path: output + '/side.png' })
+      await closeTab()
+      await panel.waitFor({ state: 'detached' })
       await h.composer(page).fill('/side recall the count')
       await h.composer(page).press('Enter')
       await input.waitFor({ timeout: 6000 })
@@ -594,7 +713,7 @@ webapp:
         if (!lost) {
           await panel
             .locator('summary')
-            .filter({ hasText: /已接收引导|Steer accepted/ })
+            .filter({ hasText: /引导已接收 · 尚未确认采纳|Steer received · Adoption unconfirmed/ })
             .waitFor()
           assert.equal(await input.inputValue(), '')
         }
@@ -650,16 +769,24 @@ webapp:
           assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 2)
         }
       }
+      // Reloading drops the observed socket. Visible text can precede message.complete.
+      await until(() => trace.events.some(e => e.outcome === 'completed'), 'A complete')
       if (mode === '--panel') {
+        assert.equal(await h.composer(page).textContent(), original)
+        await page.getByTestId('model-pill').click()
+        await page.getByText('Mock Alternate', { exact: true }).first().click({ timeout: 6000 })
+        await panel.locator('[data-side-model]').filter({ hasText: 'Mock Alternate' }).waitFor({ timeout: 6000 })
+        assert.equal(await input.inputValue(), '未发送的侧聊想法')
         assert.equal(await h.composer(page).textContent(), original)
         await page.reload({ waitUntil: 'domcontentloaded', timeout: 35000 })
         await h.composer(page).waitFor({ timeout: 35000 })
         await page
           .getByText(/A-DONE/)
           .first()
-          .waitFor({ timeout: 20000 })
+          .waitFor({ timeout: 35000 })
         await open()
         await input.waitFor()
+        assert.equal(await panel.locator('[data-side-model]').textContent(), 'Mock Alternate')
         assert.equal(await input.inputValue(), '未发送的侧聊想法')
         assert.equal(await panel.locator('article').count(), 4)
         assert.equal(trace.events.filter(e => e.event === 'prompt.submit').length, 1)
@@ -680,7 +807,6 @@ webapp:
             request.body.messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes('sidechat-check'))
           )
       }
-      await until(() => trace.events.some(e => e.outcome === 'completed'), 'A complete')
       assert.ok(!trace.events.some(e => e.event === 'session.interrupt'))
     }
     assert.deepEqual(trace.faults, [])
@@ -694,14 +820,14 @@ webapp:
     const report = {
       ...base(),
       model: 'scripted mock-model',
-      ...(layouts.length ? { layouts, isolatedReplies: true } : {}),
+      ...(layouts.length ? { layouts, isolatedReplies: true, modelFollow: true } : {}),
       draftPreserved: original && !lost ? true : null,
       ...(lost ? { dropped, lockRestored: true } : {}),
       modelRequests: main.map(r => r.marker),
       sideRequests: provider.completions
         .filter(r => ['side', 'follow', 'apply', 'draft', 'sibling'].includes(r.marker))
         .map(r => r.marker),
-      ...(mode === '--lifecycle' ? { archiveActions: true, selection: true, slash: true } : {}),
+      ...(mode === '--lifecycle' ? { archiveActions: true, selection: true, slash: true, menu: true, busySlashEnter: true } : {}),
       conclusionOnly: steering || mode === '--idle'
     }
     fs.writeFileSync(output + '/result.json', JSON.stringify(report, null, 2) + '\n')

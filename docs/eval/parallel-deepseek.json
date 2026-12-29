@@ -1,77 +1,78 @@
 {
   "scenario": "--parallel",
-  "date": "2026-12-28T08:08:53.439Z",
+  "date": "2026-12-29T07:31:46.062Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
+  "plugin": "48f22f8457ba7ff91c3be9143bacb0e14dc307e498e09237a294eb808266e715",
+  "gatewayPlugin": "4439be65ea67fc804dd88fc6f724341af2eed1f38e02f62c424193900aa57c29",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 2704,
+      "ms": 12421,
       "event": "prompt.submit"
     },
     {
-      "ms": 2750,
+      "ms": 12835,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 2798,
+      "ms": 13149,
       "event": "message.start",
-      "seq": 3,
+      "seq": 2,
       "generation": 1
     },
     {
-      "ms": 156756,
+      "ms": 54889,
       "event": "tool.start",
-      "seq": 12,
+      "seq": 9,
       "generation": 1
     },
     {
-      "ms": 156836,
+      "ms": 54993,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 156864,
+      "ms": 55021,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 156869,
+      "ms": 55035,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 156872,
+      "ms": 55051,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 161035,
+      "ms": 59445,
       "event": "tool.complete",
-      "seq": 13,
+      "seq": 10,
       "generation": 1
     },
     {
-      "ms": 162993,
+      "ms": 61506,
       "event": "tool.start",
-      "seq": 20,
+      "seq": 17,
       "generation": 1
     },
     {
-      "ms": 163054,
+      "ms": 61626,
       "event": "tool.complete",
-      "seq": 21,
+      "seq": 18,
       "generation": 1
     },
     {
-      "ms": 163977,
+      "ms": 62494,
       "event": "message.complete",
-      "seq": 30,
+      "seq": 27,
       "generation": 1,
       "outcome": "completed"
     }
@@ -117,5 +118,17 @@
   "reviewCount": 2,
   "faults": [],
   "injected": false,
-  "dropped": false
+  "dropped": false,
+  "composers": [
+    {
+      "top": 793,
+      "bottom": 847,
+      "radius": "12px"
+    },
+    {
+      "top": 793,
+      "bottom": 847,
+      "radius": "12px"
+    }
+  ]
 }

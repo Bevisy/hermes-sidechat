@@ -1,46 +1,47 @@
 {
   "scenario": "--held",
-  "date": "2026-12-28T08:03:57.089Z",
+  "date": "2026-12-29T07:35:05.414Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
+  "plugin": "48f22f8457ba7ff91c3be9143bacb0e14dc307e498e09237a294eb808266e715",
+  "gatewayPlugin": "4439be65ea67fc804dd88fc6f724341af2eed1f38e02f62c424193900aa57c29",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 4080,
+      "ms": 5334,
       "event": "prompt.submit"
     },
     {
-      "ms": 4136,
+      "ms": 5402,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 4155,
+      "ms": 5434,
       "event": "message.start",
-      "seq": 3,
+      "seq": 2,
       "generation": 1
     },
     {
-      "ms": 6128,
+      "ms": 7189,
       "event": "prompt.submit"
     },
     {
-      "ms": 6138,
+      "ms": 7208,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 7183,
+      "ms": 8283,
       "event": "session.interrupt",
       "generation": 1
     },
     {
-      "ms": 7262,
+      "ms": 8457,
       "event": "message.complete",
-      "seq": 15,
+      "seq": 14,
       "generation": 1,
       "outcome": "cancelled"
     }

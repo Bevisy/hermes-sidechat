@@ -1,5 +1,5 @@
 name: side-chat
-version: "0.3.0"
-description: Discuss live progress in a side conversation and steer the running chat with an agreed change.
+version: "0.4.0"
+description: Discuss live progress in Portal, steer a running task, queue a follow-up or add context to your next message.
 author: Bevisy
 requires_hermes: ">=1.1.1"

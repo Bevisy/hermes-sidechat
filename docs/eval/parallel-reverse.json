@@ -1,77 +1,78 @@
 {
   "scenario": "--parallel",
-  "date": "2026-12-28T08:04:03.740Z",
+  "date": "2026-12-29T07:34:50.822Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
+  "plugin": "48f22f8457ba7ff91c3be9143bacb0e14dc307e498e09237a294eb808266e715",
+  "gatewayPlugin": "4439be65ea67fc804dd88fc6f724341af2eed1f38e02f62c424193900aa57c29",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 2860,
+      "ms": 4729,
       "event": "prompt.submit"
     },
     {
-      "ms": 2929,
+      "ms": 4978,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 3033,
+      "ms": 5118,
       "event": "message.start",
-      "seq": 3,
+      "seq": 2,
       "generation": 1
     },
     {
-      "ms": 36059,
+      "ms": 39490,
       "event": "tool.start",
+      "seq": 9,
+      "generation": 1
+    },
+    {
+      "ms": 39568,
+      "event": "session.steer",
+      "generation": 1
+    },
+    {
+      "ms": 39593,
+      "event": "session.steer.ack",
+      "generation": 1,
+      "status": "queued"
+    },
+    {
+      "ms": 39608,
+      "event": "session.steer",
+      "generation": 1
+    },
+    {
+      "ms": 39612,
+      "event": "session.steer.ack",
+      "generation": 1,
+      "status": "queued"
+    },
+    {
+      "ms": 44053,
+      "event": "tool.complete",
       "seq": 10,
       "generation": 1
     },
     {
-      "ms": 36109,
-      "event": "session.steer",
-      "generation": 1
-    },
-    {
-      "ms": 36122,
-      "event": "session.steer.ack",
-      "generation": 1,
-      "status": "queued"
-    },
-    {
-      "ms": 36153,
-      "event": "session.steer",
-      "generation": 1
-    },
-    {
-      "ms": 36158,
-      "event": "session.steer.ack",
-      "generation": 1,
-      "status": "queued"
-    },
-    {
-      "ms": 40463,
-      "event": "tool.complete",
-      "seq": 11,
-      "generation": 1
-    },
-    {
-      "ms": 47557,
+      "ms": 45994,
       "event": "tool.start",
+      "seq": 17,
+      "generation": 1
+    },
+    {
+      "ms": 46114,
+      "event": "tool.complete",
       "seq": 18,
       "generation": 1
     },
     {
-      "ms": 47647,
-      "event": "tool.complete",
-      "seq": 19,
-      "generation": 1
-    },
-    {
-      "ms": 53588,
+      "ms": 47952,
       "event": "message.complete",
-      "seq": 28,
+      "seq": 27,
       "generation": 1,
       "outcome": "completed"
     }
@@ -88,7 +89,7 @@
       "tag": "ORCHID7",
       "subject": "东区",
       "value": 17,
-      "draft": "东区 = 17件",
+      "draft": "东区 = 17 件",
       "receipt": true,
       "conflict": false,
       "reached": true

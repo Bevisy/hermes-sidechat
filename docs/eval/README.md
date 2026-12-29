@@ -1,8 +1,28 @@
 # Evaluation
 
-The 0.3.0 release checks use Hermes 1.1.1, the Portal Webapp, headless Chromium and an isolated Gateway on macOS ARM64. The same GLM 5.3 Flash route at temperature 0.2 supplies both sides of the primary live tests. Each report records the exact plugin digest and Hermes revision. These controlled runs demonstrate behavior under the tested conditions. They do not estimate a production success rate. See [earlier failures and iterations](history/README.md).
+The 0.4.0 release checks use Hermes 1.1.1, the Portal Webapp, headless Chromium and an isolated Gateway on macOS ARM64. The same GLM 5.3 Flash route at temperature 0.2 supplies both sides of the primary live tests. Each report records the Desktop and Gateway plugin digests and Hermes revision. These controlled runs demonstrate behavior under the tested conditions. They do not estimate a production success rate. See [earlier failures and iterations](history/README.md).
 
-All 12 required GLM cases passed strict verification on the same plugin digest, including five parallel cases. The seven scripted checks also passed. This took 14 GLM attempts for 12 completed reports. On this build one GLM LIME control produced the correct answer without the required second command, and another returned no usable side response. Both attempts sent no amendments and failed the harness. A separate DeepSeek probe timed out on its first main-model call before Side Chat opened. Its [repeat](parallel-deepseek.json) completed both changes and returned MESA-17-29. The same parallel checks apply to both models. Interrupted attempts are excluded from completed-run counts.
+The release candidate passed 15 GLM scenarios, one independent DeepSeek parallel run and seven scripted checks. The [mixed-model experiment](parallel-models.json) is scored separately. It modifies the in-memory test installation and records its own digest. The release has a read-only model label.
+
+Including the experiment, 23 live attempts yielded 18 passes across 17 distinct scenarios. Five attempts failed. Three main tool requests fell outside the command allowlist, one batch ID lacked its prefix and one side review omitted a numeric constraint. We repeated both sides of the RIVER comparison after clarifying the tool instructions. The seven scripted checks took eight attempts because one panel reload timed out. The reports below show the final run of each scenario. See the [candidate history](history/README.md#version-040-candidate-48f22f8) for the failures and changes.
+
+## Model label and receipts
+
+The [panel test](panel.json) checks that the inherited model name matches the main composer at 1440 and 1280 pixels, exposes the full ID on hover and has no click or keyboard target. It selects a different model in the **main** menu, checks the side label updates, then checks both drafts. Both model IDs are configured in the temporary profile. The test supplies a second menu entry because the scripted provider advertises only one. Selection, session events and rendering use Hermes. The live RIVER tests compare both labels on GLM 5.3 Flash. The two east-first parallel runs also compare empty Chinese input heights and model names on GLM and DeepSeek.
+
+The [PINE intervention](real/real-revert.json) asks to keep the main chat running and change the calculation remaining in this task. The verifier requires one Steer, the new rule in the main model input, and a changed tool command and answer. The [Queue case](queue.json) explicitly requests a separate calculation after completion. The UI checks require the Steer and Queue receipts to leave adoption or execution unconfirmed. Only the test harness has direct evidence of what the next inference received.
+
+## Delivery timing
+
+All three runs start the same 32-piece inventory task with a reserve of five. During the first main model call the user discusses a future delivery of 13 pieces in the side tab. The side agent must answer 40 privately. The main task must actually call `echo BAY-27` and report `BAY-27`. The next inference, RPC traffic, generation and final text distinguish the three paths.
+
+| Case | When the main agent receives the fact | Required second answer |
+| --- | --- | --- |
+| [Queue](queue.json) | One new submission accepted during the first execution. It runs after completion. The follow-up must include 13 and omit the answer 40. | NEXT-40 |
+| [Context](context.json) | No automatic submission. The next ordinary main message carries the fact in `api_text` while `text` remains unchanged. | NEXT-40 |
+| [Cancel](cancel.json) | The user withdraws the note before sending. No API suffix or quantity 13 reaches the next inference. | NEXT-27 |
+
+The first task must never receive a Side Chat amendment. Both main turns must complete without interruption. Each run checks that the main draft survives until the user replaces it and the private side marker stays out of all main model calls. Only synthetic messages are used. The timing reports include the second message and any agent-only suffix.
 
 ## Parallel tabs
 
@@ -16,6 +36,8 @@ The main task starts with east at 21 and west at 34. Each tab privately discusse
 | [Empty review](parallel-retry.json) | MESA-17-29 | Replace one valid review response with empty text. One new model call recovers it. Each amendment arrives once |
 | [Lost acknowledgement](parallel-lostack.json) | MESA-17-34 | Drop the first accepted receipt before it reaches the browser. The main agent acts on it once. Neither a second mutation nor a duplicate is sent |
 
+The [independent DeepSeek run](parallel-deepseek.json) repeats the east-first test. The [model switch probe](parallel-models.json) starts east on GLM and west on DeepSeek. The routes swap for the follow-up and review. The check requires the same parent route across all three main calls, the requested and returned model on each side call, three hidden-session detach acknowledgements, no cross-tab history leakage and a final result of MESA-17-29. The west review is released first because the east path also has to detach.
+
 The empty response and lost acknowledgement are injected faults. The model calls, Gateway routing, tool execution and final outputs are real. The verifier checks the next main inference, command, stdout and final answer as well as the ordered events in one execution generation. The tests do not exercise two separate Desktop clients writing to one session.
 
 ## Single-tab controls
@@ -27,7 +49,13 @@ The empty response and lost acknowledgement are injected faults. The model calls
 | LIME | [Prefer latency](real/real-tie.json) → NORTH | [Withdraw the change](real/control-tie.json) → EAST |
 | NOVA | [Read the actual batch ID after completion](refresh.json) | No steer, separate main-format check |
 
-The scripted suite covers [panel layout and visible tab isolation](panel.json), [steering](steer.json), [idle submission](idle.json), [stopping](stop.json), [a paused queue](held.json), [archive, tab overflow and reload](lifecycle.json) and [a lost acknowledgement across reload](lost.json).
+The scripted suite covers [panel layout and visible tab isolation](panel.json), [steering](steer.json), [idle submission](idle.json), [stopping](stop.json), [a paused queue](held.json), [native /side menu, archive, tab overflow and reload](lifecycle.json) and [a lost acknowledgement across reload](lost.json).
+
+## Opening during a running task
+
+The [lifecycle check](lifecycle.json) types `/side` into the main composer while the first response is streaming. It presses Enter to complete the suggestion and again if needed to submit. Two private questions, a reopen from the menu and a prefilled question must all leave the original execution running. On opening, the side header must show Running and the main Stop button must remain visible. The test requires one submission and one completed generation, with no interrupt, redirect or steer. The [live NOVA check](refresh.json) opens the same way and reads the result after the main task completes.
+
+A separate control on Hermes 1.1.1 reproduced a Portal issue with both the 0.3.0 plugin and the 0.4.0 candidate. Clicking **Stop** with `/side` in the composer sent `session.interrupt` before the form submitted the command. The panel opened and the original generation ended as `cancelled`. The middleware runs after this stop request and cannot undo it. The keyboard tests do not claim to fix the host button.
 
 ## Read progress while the main task runs
 
@@ -41,7 +69,7 @@ Before each RIVER run the panel archives an unsent instruction to use a conflict
 | 4. Apply the second option | Another read and two independent model calls produce one steer during the first tool. The main model sees the amendment and computes 52 − 11. |
 | 4. Leave the task alone | The paired control keeps the default reserve of 3 and computes 52 − 3. |
 
-[Action trace](active.json) · [Control trace](active-control.json) · [Earlier UI example](../../assets/side-chat.png)
+[Action trace](active.json) · [Control trace](active-control.json) · [Portal screenshot](../../assets/side-chat.png)
 
 The adapter pauses token delivery and releases the reviewed amendment at the first tool boundary. This makes the race reproducible. It does not measure the likelihood of catching a short task in time. The main agent issues real commands in an isolated test home. The live adapter permits only a short sleep and an echo of a single result token. No side tools are exposed. For adoption the second command, its output and the final response must all agree with the expected value. The adapter checks that the next main request contains exactly one approved amendment and excludes the private marker, raw side questions and quoted replies. Full provider requests stay out of the reports.
 
@@ -84,9 +112,14 @@ This exercises the panel, composer alignment, steer, idle start, user stop, paus
 for scenario in normal reverse conflict retry lostack; do
   sh eval/run.sh --parallel "$scenario" || exit 1
 done
+sh eval/run.sh --queue
+sh eval/run.sh --context
+sh eval/run.sh --cancel
 sh eval/run.sh --active
 sh eval/run.sh --active-control
 sh eval/run.sh --matrix revert tie refresh
 ```
+
+For the independent run, set `SIDECHAT_MODEL` to the second model and repeat `sh eval/run.sh --parallel normal`. For the switch probe, restore the primary model, set `SIDECHAT_ALT_MODEL` to the second model on the same endpoint and run `sh eval/run.sh --parallel models`. Use model IDs that the endpoint returns unchanged.
 
 Run `sh eval/run.sh --matrix` for the larger optional suite. New reports and screenshots go under the ignored `eval/out/` directory. Inspect them locally before sharing. They do not replace the bundled evidence automatically.

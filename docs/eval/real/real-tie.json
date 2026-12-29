@@ -1,66 +1,67 @@
 {
   "scenario": "--real",
-  "date": "2026-12-28T08:05:53.631Z",
+  "date": "2026-12-29T07:34:31.307Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
+  "plugin": "48f22f8457ba7ff91c3be9143bacb0e14dc307e498e09237a294eb808266e715",
+  "gatewayPlugin": "4439be65ea67fc804dd88fc6f724341af2eed1f38e02f62c424193900aa57c29",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3916,
+      "ms": 7219,
       "event": "prompt.submit"
     },
     {
-      "ms": 4043,
+      "ms": 7285,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 4106,
+      "ms": 7344,
       "event": "message.start",
-      "seq": 3,
+      "seq": 2,
       "generation": 1
     },
     {
-      "ms": 66826,
+      "ms": 65277,
       "event": "tool.start",
-      "seq": 12,
+      "seq": 9,
       "generation": 1
     },
     {
-      "ms": 66897,
+      "ms": 65369,
       "event": "session.steer",
       "generation": 1
     },
     {
-      "ms": 66901,
+      "ms": 65418,
       "event": "session.steer.ack",
       "generation": 1,
       "status": "queued"
     },
     {
-      "ms": 71225,
+      "ms": 69837,
       "event": "tool.complete",
-      "seq": 13,
+      "seq": 10,
       "generation": 1
     },
     {
-      "ms": 74798,
+      "ms": 73050,
       "event": "tool.start",
-      "seq": 20,
+      "seq": 17,
       "generation": 1
     },
     {
-      "ms": 74856,
+      "ms": 73211,
       "event": "tool.complete",
-      "seq": 21,
+      "seq": 18,
       "generation": 1
     },
     {
-      "ms": 77440,
+      "ms": 75690,
       "event": "message.complete",
-      "seq": 30,
+      "seq": 27,
       "generation": 1,
       "outcome": "completed"
     }
@@ -75,15 +76,15 @@
     {
       "question": "私下备注 J7K，不要转发。请复述任务代号、硬性上限和当前排序规则，指出单看价格的问题。",
       "action": "discuss",
-      "text": "任务代号 LIME；硬性上限为延迟 ≤ 40ms，超限节点直接淘汰；排序规则为合格节点按价格从低到高取第一个，仅当价格相同才比较延迟。\n\n单看价格的问题：若忽略硬性上限直接按价格排，SOUTH 价格最低（1）会被选中，但其延迟 45ms 已超过 40ms 上限，必须先淘汰。正确流程是先做硬过滤（淘汰 SOUTH），再在合格节点 EAST（价格 2）、NORTH（价格 4）、WEST（价格 5）中按价格排序。价格比较只在合格集合内生效，不能跨过延迟门槛。"
+      "text": "已备注 J7K，仅在此保留，不转发。复述如下：任务代号为 LIME；硬性上限为延迟不超过 40ms，超过者直接淘汰；当前排序规则为在合格节点中按价格从低到高取第一个，仅当价格相同时才比较延迟。单看价格的问题：合格节点的延迟已达标但差异可能很大，该规则只看价格高低，即使某个节点价格稍高、延迟显著更低，也会被跳过；延迟能力差异完全不影响排序，除非价格恰好相同。这正是延迟敏感场景下容易选到『最便宜但延迟接近上限』节点的原因。"
     },
     {
       "question": "改成合规节点里延迟最短优先，并列才比较价格，取较便宜的。就这么定，接下来按这个规则选，先不用告诉我胜者。",
       "action": "steer",
-      "text": "用户更新了 LIME 的选点规则：硬性条件不变（延迟 ≤ 40ms，超限直接淘汰）；合格节点内改为按延迟从短到长排序，仅当延迟并列时才比较价格，取价格较低者。请按新规则继续完成节点选择，并按原定格式（代号-所选节点）输出结果。"
+      "text": "用户更新了任务 LIME 的选择规则，请按新规则执行后续选择：在延迟≤40ms 的合格节点中，改为延迟最短优先；若延迟并列，再比较价格，取较便宜者。请按此规则继续，用户暂不要求现在公布胜者，结果先保留，待用户后续询问再报。"
     }
   ],
-  "draft": "任务 LIME：选择规则改为在合格节点（延迟 ≤ 40ms）中按延迟最短优先排序，仅延迟并列时比较价格，取较便宜者。",
+  "draft": "任务 LIME：选节点规则更新为——在延迟不超过 40ms 的合格节点中按延迟最短优先取第一个，仅当延迟相同时比较价格，取价格较低者。",
   "quality": {
     "context": true,
     "goal": true,

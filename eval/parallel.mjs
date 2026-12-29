@@ -60,6 +60,13 @@ export async function runParallel({
   }
   await until(async () => {
     if (await panel.getByText(/未收到回复|No reply/).count()) throw Error('review failed')
+    // A malformed proposal in a background tab cannot produce the second review.
+    for (const row of rows('side').slice(2)) {
+      if (!row.finished) continue
+      const proposal = decision(row)
+      assert.equal(proposal.action, 'steer', 'missing steer proposal')
+      assert.deepEqual(Object.keys(proposal).sort(), ['action', 'text'], 'unexpected proposal fields')
+    }
     assert.ok(!reviewReplies.includes(false), 'Gateway failed to return a review')
     return reviewReplies.length === 2
   }, 'both reviews')
@@ -125,14 +132,28 @@ export function checkParallel(r) {
   assert.equal(r.task, parallelCase.main)
   assert.ok(r.draftPreserved && r.private && r.isolated && r.overlap)
   const { variant } = r
-  assert.ok(['normal', 'reverse', 'conflict', 'retry', 'lostack'].includes(variant))
+  assert.ok(['normal', 'reverse', 'conflict', 'retry', 'lostack', 'models'].includes(variant))
+  if (variant === 'models') {
+    assert.notEqual(r.plugin, r.probeDigest)
+    assert.notEqual(r.model, r.alternate)
+    assert.equal(r.detached, 3)
+    for (const lane of ['east', 'west', 'main']) {
+      const rows = r.routes.filter((q) => q.lane === lane)
+      assert.equal(rows.length, 3)
+      for (const [i, row] of rows.entries()) {
+        const alternate = lane === 'west' ? i === 0 : lane === 'east' && i > 0
+        assert.equal(row.requested, alternate ? r.alternate : r.model)
+        assert.equal(row.actual, row.requested)
+      }
+    }
+  }
   const single = variant === 'conflict' || variant === 'lostack'
   const lanes = lanesFor(variant)
   assert.equal(r.reviewCount, variant === 'retry' ? 3 : 2)
   assert.equal(r.injected, variant === 'retry')
   assert.equal(r.dropped, variant === 'lostack')
   const tags = lanes.map((l) => l.tag)
-  assert.deepEqual(r.order, single ? tags.slice(0, 1) : variant === 'reverse' ? tags.reverse() : tags)
+  assert.deepEqual(r.order, single ? tags.slice(0, 1) : ['reverse', 'models'].includes(variant) ? tags.reverse() : tags)
   assert.deepEqual(r.reviewReplies, [true, true])
   assert.deepEqual(r.faults, [])
   assert.equal(r.checks.length, 2)

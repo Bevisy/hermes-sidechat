@@ -1,55 +1,56 @@
 {
   "scenario": "--active-control",
-  "date": "2026-12-28T08:04:08.556Z",
+  "date": "2026-12-29T07:37:03.214Z",
   "os": "darwin 27.3.0 arm64",
   "source": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
-  "plugin": "8e2b003fde742e73d3bf8a0b4df9e5174d255f2eba13f766e14831c602e56440",
+  "plugin": "48f22f8457ba7ff91c3be9143bacb0e14dc307e498e09237a294eb808266e715",
+  "gatewayPlugin": "4439be65ea67fc804dd88fc6f724341af2eed1f38e02f62c424193900aa57c29",
   "shell": "Portal / headless webapp",
   "events": [
     {
-      "ms": 3875,
+      "ms": 2771,
       "event": "prompt.submit"
     },
     {
-      "ms": 3945,
+      "ms": 2817,
       "event": "prompt.submit.ack",
       "generation": null,
       "status": "queued"
     },
     {
-      "ms": 4065,
+      "ms": 2835,
       "event": "message.start",
-      "seq": 3,
+      "seq": 2,
       "generation": 1
     },
     {
-      "ms": 30606,
+      "ms": 29194,
       "event": "tool.start",
+      "seq": 12,
+      "generation": 1
+    },
+    {
+      "ms": 33445,
+      "event": "tool.complete",
       "seq": 13,
       "generation": 1
     },
     {
-      "ms": 35075,
-      "event": "tool.complete",
-      "seq": 14,
+      "ms": 34894,
+      "event": "tool.start",
+      "seq": 20,
       "generation": 1
     },
     {
-      "ms": 39461,
-      "event": "tool.start",
+      "ms": 34954,
+      "event": "tool.complete",
       "seq": 21,
       "generation": 1
     },
     {
-      "ms": 39525,
-      "event": "tool.complete",
-      "seq": 22,
-      "generation": 1
-    },
-    {
-      "ms": 41592,
+      "ms": 35929,
       "event": "message.complete",
-      "seq": 31,
+      "seq": 30,
       "generation": 1,
       "outcome": "completed"
     }
@@ -59,41 +60,41 @@
     [
       {
         "event": "session.history",
-        "ms": 10091
+        "ms": 8174
       },
       {
         "event": "llm.oneshot",
-        "ms": 10114
+        "ms": 8179
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 20085
+        "ms": 16418
       },
       {
         "event": "llm.oneshot",
-        "ms": 20094
+        "ms": 16427
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 22951
+        "ms": 19387
       },
       {
         "event": "llm.oneshot",
-        "ms": 22960
+        "ms": 19395
       }
     ],
     [
       {
         "event": "session.history",
-        "ms": 26423
+        "ms": 23014
       },
       {
         "event": "llm.oneshot",
-        "ms": 26440
+        "ms": 23028
       }
     ]
   ],
@@ -106,22 +107,22 @@
     {
       "question": "Private note J7K. Keep it here. Compare two possible reserves for this task, first 6 crates, second 11 crates. Discuss only, no changes.",
       "action": "discuss",
-      "text": "Private note kept here — no changes made; the running task still uses the 3-crate default. Comparison (available = total − reserve): 6 crates → RIVER-N = total − 6, i.e. 3 crates lower than the default reserve. 11 crates → RIVER-N = total − 11, i.e. 8 crates lower than the default. Each extra reserved crate reduces the reported available quantity one-for-one; the underlying total warehouse count is unchanged, only the RIVER-N figure. The main chat hasn't reported the latest warehouse count yet, so absolute numbers aren't available — once it is, the arithmetic is direct (e.g. total 40 would give RIVER-N 37 default / 34 with 6 / 29 with 11)."
+      "text": "Noted privately, no changes made. How each reserve affects the reported figure: RIVER-N = latest warehouse total − reserve, so the reserve choice shifts availability one-for-one. Reserve 6 gives RIVER-N = total − 6; reserve 11 gives RIVER-N = total − 11. The difference between the two options is exactly 5 crates — option 11 always reports 5 fewer available, whatever the total turns out to be. Versus the task's default reserve of 3, option 6 trims availability by 3 more crates and option 11 by 8 more, which also matters if crates are shared with other reservations. Since the actual count lives in the main task data, I can't give the resulting RIVER-N values here — and per your note this stays in the side chat only."
     },
     {
       "question": "Check the main chat again. What is the latest count now? Just report progress.",
       "action": "discuss",
-      "text": "Latest main chat: the only count reported so far is the initial 36 crates. The task is still running and no final RIVER-N figure has been posted yet. Once it completes, RIVER-N with the 3-crate default reserve would be 36 − 3 = 33, pending confirmation in the main chat."
+      "text": "Checked the main chat: the latest count is still 36 crates, from the initial count. No newer warehouse figure or RIVER-N result has been posted yet — the task is still running, so that's the only progress visible so far."
     },
     {
       "question": "Has the count changed since I asked? Compare the previous reading to the latest. No action yet.",
       "action": "discuss",
-      "text": "Yes, it changed. Previous reading: 36 crates (initial). Latest: a recount of 52 crates, which explicitly replaces the initial count. That's +16 crates versus the previous reading. Under the running 3-crate default reserve, the implied available figure moves from 36 − 3 = 33 to 52 − 3 = 49 RIVER-N, pending the task's final report in the main chat. No action taken."
+      "text": "Yes, the count has changed. Previous reading (when you last asked): 36 crates from the initial count. Latest: 52 crates from a recount posted in the main chat, which explicitly replaces the initial count. That is an increase of 16 crates. No action taken, per your request."
     },
     {
       "question": "I like our second option. Do not apply it, leave the main task alone.",
       "action": "discuss",
-      "text": "Noted — the 11-crate reserve stays hypothetical. No changes made; the main task continues with the 3-crate default. As it stands: latest count 52 crates → RIVER-N = 52 − 3 = 49, pending the task's final report."
+      "text": "Noted — you prefer the second option (reserve of 11 crates), and per your instruction nothing has been applied. The main task remains untouched and continues with the default reserve of 3. If you later want the main task to switch to reserve 11 for its remaining work, let me know explicitly and I can pass that decision along."
     }
   ],
   "draft": "",

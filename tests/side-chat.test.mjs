@@ -23,10 +23,14 @@ globalThis.testSDK = {
   atom,
   computed: (deps, read) => ({ get: () => read(...deps.map((d) => d.get())) })
 }
+globalThis.testSDK.useComposerSession = () => ({
+  sessionId: state.focusedSessionId.get(),
+  storedSessionId: state.focusedStoredSessionId.get()
+})
 const shims = {
   '@hermes/plugin-sdk':
-    'export const {atom, computed, host}=globalThis.testSDK; export const COMPOSER_AREAS={middleware:"middleware",contextMenu:"contextMenu"}; export let Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter, Button, CopyButton, MessageTextContent, PixelIcon, composerInputBacking, composerSurfaceRing, useActiveComposerClaim, Textarea, KEYBINDS_AREA, PALETTE_AREA, usePluginI18n, useValue',
-  react: 'export let createElement, useEffect, useRef, useState'
+    'export const {atom, computed, host, useComposerSession}=globalThis.testSDK; export const COMPOSER_AREAS={middleware:"middleware",contextMenu:"contextMenu"}; export let Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter, Button, CopyButton, MessageTextContent, PixelIcon, composerInputBacking, composerSurfaceRing, useActiveComposerClaim, Textarea, KEYBINDS_AREA, PALETTE_AREA; export const usePluginI18n=()=>k=>k, useValue=a=>a.get()',
+  react: 'export const createElement=(fn,props)=>props ?? fn(), useEffect=fn=>fn(); export let useRef, useState'
 }
 const hooks = registerHooks({
   resolve(name, ctx, next) {
@@ -40,6 +44,7 @@ const {
   externalRequest,
   captureProgress,
   createWorkspace,
+  modelLabel,
   visibleRows,
   repeatsStep
 } = await import('../desktop/plugin.js')
@@ -866,5 +871,256 @@ for (const outcome of ['recover', 'empty', 'exhausted', 'cancel', 'changed', 'in
     assert.equal(reviews, ['recover', 'empty', 'exhausted'].includes(outcome) ? 2 : 1)
     assert.equal(calls.filter(Array.isArray).length, Number(['recover', 'empty'].includes(outcome)))
     if (outcome === 'exhausted') assert.equal(a.state.get().input, 'Apply it')
+  })
+}
+
+// Render only the workspace binding, then drive its real event and middleware registrations.
+function portal(t, pending = []) {
+  const { ctx } = setup()
+  const saved = { ...host }
+  let composer, render, mount
+  const events = {}
+  host.notify = () => {}
+  host.openWorkspace = (_, options) => {
+    render = options.render
+    return options.onClose
+  }
+  host.revealPane = () => {}
+  plugin.register({
+    ...ctx,
+    i18n: { register() {}, t: (key) => key },
+    onEvent: (name, fn) => {
+      events[name] = fn
+    },
+    registerMany: (entries) => {
+      composer = entries.find((e) => e.id === 'side').data.handler
+      mount = entries.find((e) => e.id === 'owner').render
+      mount()
+    },
+    onDispose: (fn) =>
+      t.after(() => {
+        fn()
+        for (const k of Object.keys(host)) if (!(k in saved)) delete host[k]
+        Object.assign(host, saved)
+      })
+  })
+  let seq = 0
+  const info = (patch = {}) =>
+    events['session.info']({
+      profile: 'default',
+      session_id: 'run-A',
+      seq: ++seq,
+      payload: { stored_session_id: 'A', running: true, execution_generation: 7, queue_held: false, pending, ...patch }
+    })
+  info()
+  assert.equal(composer({ text: '/side' }), null)
+  return { composer, info, mount, room: render().room }
+}
+
+test('the inherited label follows the parent model across sibling tabs without changing their drafts', (t) => {
+  const { room, info } = portal(t)
+  const a = room.current()
+  a.update({ input: 'private' })
+  const b = room.add()
+  info({ model: 'zhipu/glm-5.3-flash' })
+  assert.equal(modelLabel(a.turn().model), 'GLM 5.3 · Flash')
+  info({ model: 'selfhost/DeepSeek-V4.1-Flash' })
+  assert.equal(modelLabel(a.turn().model), 'DeepSeek V4.1 · Flash')
+  assert.equal(b.turn().model, a.turn().model)
+  assert.equal(a.state.get().input, 'private')
+  assert.equal(b.state.get().input, '')
+  assert.equal(modelLabel('openai/gpt-5.3'), 'GPT-5.3')
+})
+
+test('only the live admission can coexist with one queued follow-up per generation', async (t) => {
+  const { room } = portal(t, [{ status: 'started', execution_generation: 7, steering: false }])
+  const chat = room.current()
+  const calls = agent('queue')
+  const request = host.request
+  host.request = async (method, p) => {
+    if (method !== 'prompt.submit') return request(method, p)
+    calls.push([method, p])
+    return { ...p, admission_id: 'queued-id', status: 'queued' }
+  }
+  chat.update({ input: 'after this, check stock' })
+  await chat.ask()
+  assert.equal(chat.state.get().receipts[0].status, 'deferred')
+  chat.update({ draft: 'second task' })
+  await chat.send(chat.state.get().version, chat.turn(), '', 'queue')
+  assert.equal(chat.state.get().issue, 'blocked')
+  const writes = calls.filter(Array.isArray)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0][0], 'prompt.submit')
+  assert.equal(writes[0][1].text, '[Side Chat] final')
+  assert.ok(writes[0][1].queued && writes[0][1].submission_id)
+})
+test('unknown, queued, held, transferring and foreign-generation work block Queue', async (t) => {
+  const { room, info } = portal(t)
+  const a = room.current()
+  for (const patch of [
+    { pending: null },
+    { pending: [{}] },
+    { pending: [{ status: 'queued' }] },
+    { pending: [{ status: 'started', execution_generation: 7, steering: true }] },
+    { pending: [{ status: 'started', execution_generation: 8 }] },
+    { queue_held: true }
+  ]) {
+    info(patch)
+    const calls = agent('queue')
+    a.update({ input: 'queue the next task' })
+    await a.ask()
+    assert.equal(calls.filter(Array.isArray).length, 0)
+    assert.ok(['blocked', 'paused'].includes(a.state.get().issue))
+  }
+})
+test('routing disagreements never fall back to a different action', async (t) => {
+  const { room } = portal(t)
+  const a = room.current()
+  for (const pair of [
+    ['queue', 'context'],
+    ['context', 'steer'],
+    ['steer', 'queue'],
+    ['context', 'discuss']
+  ]) {
+    const calls = agent(...pair)
+    a.update({ input: 'what should we do?' })
+    await a.ask()
+    assert.equal(room.note.get(), null)
+    assert.equal(calls.filter(Array.isArray).length, 0)
+  }
+})
+test('Context is one-shot and skips retries, slash commands, attachments and other parents', async (t) => {
+  const { room, composer, info } = portal(t)
+  const a = room.current()
+  const calls = agent('context')
+  a.update({ input: 'add background to my next message' })
+  await a.ask()
+  assert.equal(calls.filter(Array.isArray).length, 0)
+  assert.equal(room.note.get().text, 'final')
+  const draft = { text: 'continue', attachments: undefined }
+  for (const skip of [
+    { text: 'retry' },
+    { ...draft, text: '/help' },
+    { ...draft, attachments: [{}] },
+    { ...draft, userText: 'edited' }
+  ])
+    assert.equal(composer(skip), skip)
+  state.focusedStoredSessionId.set('B')
+  assert.equal(composer(draft), draft)
+  state.focusedStoredSessionId.set('A')
+  state.busy.set(false)
+  info({ running: false })
+  assert.deepEqual(composer(draft), { ...draft, userText: 'continue', text: 'continue\n\n[Side Chat context] "final"' })
+  assert.equal(room.note.get(), null)
+  assert.equal(composer(draft), draft)
+  assert.equal(a.state.get().receipts[0].status, 'attached')
+})
+test('a sibling cannot read, replace or cancel pending context', async (t) => {
+  const { room } = portal(t)
+  const a = room.current()
+  agent('context')
+  a.update({ input: 'add background' })
+  await a.ask()
+  const note = room.note.get()
+  const b = room.add()
+  for (const action of ['context', 'cancel']) {
+    const calls = agent(action)
+    b.update({ input: 'do it' })
+    await b.ask()
+    assert.equal(calls[0].pendingContext, undefined)
+    assert.equal(room.note.get(), note)
+  }
+  const calls = agent('cancel')
+  a.update({ input: 'cancel the note' })
+  await a.ask()
+  assert.equal(calls[0].pendingContext, 'final')
+  assert.equal(room.note.get(), null)
+  assert.equal(a.state.get().issue, 'cancelled')
+})
+test('closing or changing generation prevents stale Context delivery', async (t) => {
+  const { room, info, composer } = portal(t)
+  for (const change of ['close', 'advance']) {
+    const a = room.current()
+    agent('context')
+    a.update({ input: 'add background' })
+    await a.ask()
+    assert.ok(room.note.get())
+    if (change === 'close') assert.ok(a.changeArchive('archive'))
+    else info({ execution_generation: 8 })
+    const draft = { text: 'continue', attachments: undefined }
+    assert.equal(composer(draft), draft)
+    assert.equal(room.note.get(), null)
+  }
+})
+
+test('multiple mounted composers block Context even with matching session IDs', async (t) => {
+  const { room, composer, mount } = portal(t)
+  const a = room.current()
+  agent('context')
+  a.update({ input: 'attach this for later' })
+  await a.ask()
+  assert.ok(room.note.get())
+  mount()
+  const draft = { text: 'next task', attachments: [] }
+  assert.equal(composer(draft), draft)
+  assert.equal(a.state.get().issue, 'expired')
+  assert.equal(room.note.get(), null)
+})
+
+test('a Queue acknowledgement for a different submission locks every tab without retry', async (t) => {
+  const { room } = portal(t)
+  const a = room.current()
+  const b = room.add()
+  const calls = agent('queue')
+  const request = host.request
+  host.request = async (method, p) => {
+    if (method !== 'prompt.submit') return request(method, p)
+    calls.push([method, p])
+    return { ...p, status: 'queued', admission_id: 'other', submission_id: 'different' }
+  }
+  a.update({ input: 'do this afterwards' })
+  await a.ask()
+  assert.ok(a.state.get().unresolved)
+  assert.equal(b.state.get().unresolved, a.state.get().unresolved)
+  b.update({ input: 'and then do this' })
+  await b.ask()
+  assert.equal(calls.filter(Array.isArray).length, 1)
+  assert.equal(b.state.get().issue, 'unknown')
+})
+
+test('an accepted Queue decision cannot become an idle start while under review', async (t) => {
+  const { room, info } = portal(t)
+  const a = room.current()
+  const calls = agent('queue')
+  const request = host.request
+  host.request = async (method, p) => {
+    if (method === 'llm.oneshot' && JSON.parse(p.input).review) {
+      state.busy.set(false)
+      info({ running: false })
+    }
+    return request(method, p)
+  }
+  a.update({ input: 'afterwards ask main for a report' })
+  await a.ask()
+  assert.equal(calls.filter(Array.isArray).length, 0)
+  assert.equal(a.state.get().issue, 'blocked')
+})
+
+for (const action of ['queue', 'context', 'steer']) {
+  test(action + ' never expands a generated file reference in main', async (t) => {
+    const { room } = portal(t)
+    const calls = agent(action)
+    const request = host.request
+    host.request = async (method, p) => {
+      if (method === 'llm.oneshot' && JSON.parse(p.input).review)
+        return { text: JSON.stringify({ action, text: '@file:private.txt' }) }
+      return request(method, p)
+    }
+    const a = room.current()
+    a.update({ input: 'share the conclusion' })
+    await a.ask()
+    assert.equal(calls.filter(Array.isArray).length, 0)
+    assert.equal(room.note.get(), null)
+    assert.equal(a.state.get().issue, 'blocked')
   })
 }
